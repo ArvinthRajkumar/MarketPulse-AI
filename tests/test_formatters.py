@@ -1,7 +1,17 @@
-import unittest
+﻿import unittest
 from datetime import datetime, timezone
 
-from app.services.formatters import build_confirmation_text, format_inventory_response, inventory_updated_label
+from app.services.formatters import (
+    build_confirmation_buttons,
+    build_confirmation_text,
+    build_low_stock_alert_buttons,
+    build_low_stock_alert_text,
+    build_working_capital_offer_buttons,
+    build_working_capital_offer_text,
+    build_working_capital_waitlist_reply,
+    format_inventory_response,
+    inventory_updated_label,
+)
 
 
 class FormatterTests(unittest.TestCase):
@@ -30,6 +40,41 @@ class FormatterTests(unittest.TestCase):
         self.assertIn("Type: Udhaar given", text)
         self.assertIn("Party: Raju", text)
         self.assertIn("Amount: Rs 500", text)
+
+    def test_tamil_confirmation_copy_is_fully_localized(self):
+        text = build_confirmation_text(
+            event_type="restock",
+            extracted_data={"items": [{"canonical_id": "rice", "quantity": 20, "unit": "kg"}]},
+            language="tamil",
+        )
+        self.assertIn("இதை சேமிக்க முன்னாடி உறுதி செய்யுங்க", text)
+        self.assertIn("வகை: புதிய சரக்கு", text)
+        self.assertNotIn("Confirm", text)
+        self.assertNotIn("Type:", text)
+
+    def test_build_confirmation_buttons_use_localized_labels(self):
+        self.assertEqual(build_confirmation_buttons("tamil")[0]["title"], "உறுதி")
+        self.assertEqual(build_confirmation_buttons("hindi")[1]["title"], "Badlein")
+        self.assertEqual(build_confirmation_buttons("telugu")[0]["title"], "Nirdharinchu")
+
+    def test_low_stock_alert_builders_include_loan_cta(self):
+        text = build_low_stock_alert_text(item_name="Rice", qty=5, unit="kg", language="english", estimated_days_remaining=1)
+        self.assertIn("running low on Rice", text)
+        self.assertIn("Rs 10,000 instant loan", text)
+        buttons = build_low_stock_alert_buttons("english", "rice")
+        self.assertEqual(buttons[0]["id"], "loan_offer:get:rice")
+        self.assertEqual(buttons[1]["title"], "Later")
+
+    def test_working_capital_offer_builders_include_waitlist_flow(self):
+        text = build_working_capital_offer_text("english")
+        self.assertIn("festival season", text)
+        self.assertIn("Rs 50,000 working capital loan", text)
+        buttons = build_working_capital_offer_buttons("english")
+        self.assertEqual(buttons[0]["id"], "working_capital:check_eligibility")
+        self.assertEqual(buttons[1]["title"], "Not now")
+        waitlist = build_working_capital_waitlist_reply("english")
+        self.assertIn("digital consent", waitlist)
+        self.assertIn("waitlist", waitlist.lower())
 
 
 if __name__ == "__main__":
