@@ -1,4 +1,4 @@
-import unittest
+﻿import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -35,23 +35,23 @@ class MessageProcessorTests(unittest.TestCase):
         self.assertIn("didn't understand", result["ai_reply"])
 
     @patch("app.services.message_processor.query_inventory")
-    @patch("app.services.message_processor.groq_client.chat.completions.create")
+    @patch("app.services.message_processor.groq_client")
     @patch("app.services.message_processor.understand_message")
-    def test_stock_query_uses_reply_language_override(self, mock_understand, mock_create, mock_query_inventory):
+    def test_stock_query_uses_reply_language_override(self, mock_understand, mock_groq, mock_query_inventory):
         mock_understand.return_value = MessageUnderstanding("english", "tamil", "what do i have")
-        mock_create.return_value = _groq_response("stock_query")
+        mock_groq.chat.completions.create.return_value = _groq_response("stock_query")
         mock_query_inventory.return_value = []
         result = process_business_message("what do i have, say in tamil", "user-1")
         self.assertEqual(result["event_type"], "stock_query")
         self.assertEqual(result["language"], "tamil")
-        self.assertIn("stock", result["ai_reply"].lower())
+        self.assertIn("ஸ்டாக்", result["ai_reply"])
 
-    @patch("app.services.message_processor.groq_client.chat.completions.create")
+    @patch("app.services.message_processor.groq_client")
     @patch("app.services.message_processor.understand_message")
     @patch("app.services.message_processor.save_event")
-    def test_confirmable_event_is_staged_not_saved_immediately(self, mock_save_event, mock_understand, mock_create):
+    def test_confirmable_event_is_staged_not_saved_immediately(self, mock_save_event, mock_understand, mock_groq):
         mock_understand.return_value = MessageUnderstanding("english", "tamil", "rice came today")
-        mock_create.side_effect = [
+        mock_groq.chat.completions.create.side_effect = [
             _groq_response("restock"),
             _groq_response('{"reply":"Seri anna, note pannitten!","event_type":"restock","extracted_data":{"items":[{"name":"rice","quantity":20,"unit":"kg","price":null}]}}'),
         ]
@@ -59,13 +59,13 @@ class MessageProcessorTests(unittest.TestCase):
         self.assertEqual(result["language"], "tamil")
         self.assertEqual(result["event_type"], "restock")
         self.assertTrue(result["needs_confirmation"])
-        self.assertEqual(result["confirmation_buttons"][0]["title"], "?????")
-        self.assertEqual(result["confirmation_buttons"][1]["title"], "????????")
+        self.assertEqual(result["confirmation_buttons"][0]["title"], "உறுதி")
+        self.assertEqual(result["confirmation_buttons"][1]["title"], "திருத்து")
         mock_save_event.assert_not_called()
         self.assertEqual(pending_confirmation_store.data["user-3"]["input_language"], "english")
 
     @patch("app.services.message_processor.save_event")
-    def test_confirm_pending_event_saves_staged_payload(self, mock_save_event):
+    def test_confirm_pending_event_saves_staged_payload_and_triggers_flows(self, mock_save_event):
         pending_confirmation_store.data["user-4"] = {
             "raw_content": "rice came today",
             "input_type": "text",
@@ -78,7 +78,11 @@ class MessageProcessorTests(unittest.TestCase):
         mock_save_event.assert_called_once()
         self.assertEqual(mock_save_event.call_args.kwargs["language"], "english")
         self.assertNotIn("user-4", pending_confirmation_store.data)
-        self.assertIn("save", result["ai_reply"].lower())
+        self.assertIn("சேமி", result["ai_reply"])
+        self.assertTrue(result["trigger_low_stock_scan"])
+        self.assertEqual(result["trigger_low_stock_scan_store_id"], "user-4")
+        self.assertTrue(result["trigger_working_capital_offer"])
+        self.assertEqual(result["trigger_working_capital_offer_store_id"], "user-4")
 
     def test_pending_clarification_resolution_stages_confirmation(self):
         pending_store.data["user-2"] = {
@@ -97,8 +101,8 @@ class MessageProcessorTests(unittest.TestCase):
         self.assertTrue(result["clarification_resolved"])
         self.assertTrue(result["needs_confirmation"])
         self.assertEqual(result["resolved_item"], "sprite")
-        self.assertEqual(result["confirmation_buttons"][0]["title"], "?????")
-        self.assertEqual(result["confirmation_buttons"][1]["title"], "?????")
+        self.assertEqual(result["confirmation_buttons"][0]["title"], "Pakka")
+        self.assertEqual(result["confirmation_buttons"][1]["title"], "Badlein")
         self.assertIn("user-2", pending_confirmation_store.data)
         self.assertNotIn("user-2", pending_store.data)
 

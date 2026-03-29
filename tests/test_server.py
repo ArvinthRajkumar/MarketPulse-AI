@@ -40,7 +40,7 @@ class ServerTests(unittest.TestCase):
             "needs_confirmation": True,
             "confirmation_text": "Please confirm this entry",
             "confirmation_footer": "Tap a button",
-            "confirmation_buttons": [{"id": "confirm_pending_event", "title": "?????"}, {"id": "edit_pending_event", "title": "????????"}],
+            "confirmation_buttons": [{"id": "confirm_pending_event", "title": "Confirm"}, {"id": "edit_pending_event", "title": "Edit"}],
         }
         with test_client_context() as client, \
             patch("app.server.verify_webhook_signature", return_value=True), \
@@ -58,7 +58,7 @@ class ServerTests(unittest.TestCase):
         mock_buttons.assert_awaited_once_with(
             "919999999999",
             "Please confirm this entry",
-            [{"id": "confirm_pending_event", "title": "?????"}, {"id": "edit_pending_event", "title": "????????"}],
+            [{"id": "confirm_pending_event", "title": "Confirm"}, {"id": "edit_pending_event", "title": "Edit"}],
             footer_text="Tap a button",
         )
         mock_send.assert_not_awaited()
@@ -80,19 +80,58 @@ class ServerTests(unittest.TestCase):
         mock_process.assert_not_called()
         mock_send.assert_not_awaited()
 
-    def test_interactive_confirm_button_commits_pending_event(self):
-        payload = {"entry": [{"changes": [{"value": {"messages": [{"id": "wamid-2", "from": "919999999999", "timestamp": str(int(datetime.now(timezone.utc).timestamp())), "type": "interactive", "interactive": {"button_reply": {"id": "confirm_pending_event", "title": "?????"}}}]}}]}]}
+    def test_interactive_confirm_button_commits_pending_event_and_checks_low_stock_and_offer(self):
+        payload = {"entry": [{"changes": [{"value": {"messages": [{"id": "wamid-2", "from": "919999999999", "timestamp": str(int(datetime.now(timezone.utc).timestamp())), "type": "interactive", "interactive": {"button_reply": {"id": "confirm_pending_event", "title": "Confirm"}}}]}}]}]}
         with test_client_context() as client, \
             patch("app.server.verify_webhook_signature", return_value=True), \
             patch("app.server.processed_store.reserve", return_value=True), \
             patch("app.server.processed_store.mark_processed") as mock_mark, \
-            patch("app.server.confirm_pending_event", return_value={"ai_reply": "Confirmed. I saved it.", "language": "english"}) as mock_confirm, \
+            patch("app.server.confirm_pending_event", return_value={
+                "ai_reply": "Confirmed. I saved it.",
+                "language": "english",
+                "trigger_low_stock_scan": True,
+                "trigger_low_stock_scan_store_id": "919999999999",
+                "trigger_working_capital_offer": True,
+                "trigger_working_capital_offer_store_id": "919999999999",
+            }) as mock_confirm, \
+            patch("app.server.send_low_stock_alerts", new=AsyncMock()) as mock_alerts, \
+            patch("app.server.send_working_capital_offer", new=AsyncMock()) as mock_wc_offer, \
             patch("app.server.send_whatsapp_message", new=AsyncMock()) as mock_send:
             response = client.post("/webhook", json=payload)
         self.assertEqual(response.status_code, 200)
         mock_confirm.assert_called_once_with("919999999999")
         mock_send.assert_awaited_once_with("919999999999", "Confirmed. I saved it.")
+        mock_alerts.assert_awaited_once_with("919999999999")
+        mock_wc_offer.assert_awaited_once_with("919999999999", "english")
         mock_mark.assert_called_once_with("wamid-2")
+
+    def test_interactive_loan_button_is_handled(self):
+        payload = {"entry": [{"changes": [{"value": {"messages": [{"id": "wamid-loan", "from": "919999999999", "timestamp": str(int(datetime.now(timezone.utc).timestamp())), "type": "interactive", "interactive": {"button_reply": {"id": "loan_offer:get:rice", "title": "Get loan"}}}]}}]}]}
+        with test_client_context() as client, \
+            patch("app.server.verify_webhook_signature", return_value=True), \
+            patch("app.server.processed_store.reserve", return_value=True), \
+            patch("app.server.processed_store.mark_processed") as mock_mark, \
+            patch("app.server.handle_loan_offer_button", new=AsyncMock(return_value={"ai_reply": "Loan noted.", "language": "english"})) as mock_handler, \
+            patch("app.server.send_whatsapp_message", new=AsyncMock()) as mock_send:
+            response = client.post("/webhook", json=payload)
+        self.assertEqual(response.status_code, 200)
+        mock_handler.assert_awaited_once_with("919999999999", "loan_offer:get:rice")
+        mock_send.assert_awaited_once_with("919999999999", "Loan noted.")
+        mock_mark.assert_called_once_with("wamid-loan")
+
+    def test_interactive_working_capital_button_is_handled(self):
+        payload = {"entry": [{"changes": [{"value": {"messages": [{"id": "wamid-wc", "from": "919999999999", "timestamp": str(int(datetime.now(timezone.utc).timestamp())), "type": "interactive", "interactive": {"button_reply": {"id": "working_capital:check_eligibility", "title": "Check eligibility"}}}]}}]}]}
+        with test_client_context() as client, \
+            patch("app.server.verify_webhook_signature", return_value=True), \
+            patch("app.server.processed_store.reserve", return_value=True), \
+            patch("app.server.processed_store.mark_processed") as mock_mark, \
+            patch("app.server.handle_working_capital_button", new=AsyncMock(return_value={"ai_reply": "You are on the waitlist.", "language": "english"})) as mock_handler, \
+            patch("app.server.send_whatsapp_message", new=AsyncMock()) as mock_send:
+            response = client.post("/webhook", json=payload)
+        self.assertEqual(response.status_code, 200)
+        mock_handler.assert_awaited_once_with("919999999999", "working_capital:check_eligibility")
+        mock_send.assert_awaited_once_with("919999999999", "You are on the waitlist.")
+        mock_mark.assert_called_once_with("wamid-wc")
 
     def test_receive_duplicate_message_is_deduplicated(self):
         payload = {"entry": [{"changes": [{"value": {"messages": [{"id": "wamid-3", "from": "919999999999", "timestamp": str(int(datetime.now(timezone.utc).timestamp())), "type": "text", "text": {"body": "Rice added"}}]}}]}]}
@@ -107,6 +146,20 @@ class ServerTests(unittest.TestCase):
         mock_reserve.assert_called_once_with("wamid-3")
         mock_process.assert_not_called()
         mock_send.assert_not_awaited()
+
+    def test_internal_low_stock_alert_endpoint_requires_api_key(self):
+        with test_client_context() as client, patch("app.server.ALERTS_API_KEY", "marketpulse123"):
+            response = client.post("/internal/low-stock-alerts", json={})
+        self.assertEqual(response.status_code, 403)
+
+    def test_internal_low_stock_alert_endpoint_triggers_service(self):
+        with test_client_context() as client, \
+            patch("app.server.ALERTS_API_KEY", "marketpulse123"), \
+            patch("app.server.send_low_stock_alerts", new=AsyncMock(return_value={"sent_count": 1, "alerts": [{"store_id": "919999999999", "item_normalised": "rice"}]})) as mock_alerts:
+            response = client.post("/internal/low-stock-alerts", json={"store_id": "919999999999"}, headers={"X-API-Key": "marketpulse123"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["sent_count"], 1)
+        mock_alerts.assert_awaited_once_with("919999999999")
 
 
 if __name__ == "__main__":

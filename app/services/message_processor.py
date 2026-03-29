@@ -49,6 +49,8 @@ CONFIRMABLE_EVENT_TYPES = {
     "supplier_info",
 }
 
+INVENTORY_MUTATING_EVENT_TYPES = {"stockout", "restock", "sale", "low_stock", "price_change"}
+
 BUTTON_CONFIRM_ID = "confirm_pending_event"
 BUTTON_EDIT_ID = "edit_pending_event"
 
@@ -74,6 +76,8 @@ def save_processed_event(*, from_number: str, text: str, input_language: str, ev
 
 def build_fallback_reply(text: str, reply_language: str) -> str:
     try:
+        if groq_client is None:
+            raise RuntimeError("Groq client unavailable")
         response = groq_client.chat.completions.create(
             model=GROQ_MODEL,
             max_tokens=256,
@@ -168,12 +172,13 @@ def confirm_pending_event(from_number: str) -> dict:
     if not pending:
         return {"language": "english", "ai_reply": build_missing_confirmation_reply("english")}
 
+    event_type = normalize_event_type(pending.get("event_type"))
     try:
         save_processed_event(
             from_number=from_number,
             text=pending.get("raw_content", ""),
             input_language=pending.get("input_language", "english"),
-            event_type=normalize_event_type(pending.get("event_type")),
+            event_type=event_type,
             extracted_data=pending.get("extracted_data", {}),
             input_type=pending.get("input_type", "text"),
         )
@@ -186,8 +191,12 @@ def confirm_pending_event(from_number: str) -> dict:
     return {
         "language": language,
         "ai_reply": build_confirmation_saved_reply(language),
-        "event_type": normalize_event_type(pending.get("event_type")),
+        "event_type": event_type,
         "extracted_data": pending.get("extracted_data", {}),
+        "trigger_low_stock_scan": event_type in INVENTORY_MUTATING_EVENT_TYPES,
+        "trigger_low_stock_scan_store_id": from_number,
+        "trigger_working_capital_offer": event_type == "restock",
+        "trigger_working_capital_offer_store_id": from_number,
     }
 
 
@@ -282,6 +291,8 @@ def process_business_message(text: str, from_number: str, input_type: str = "tex
         pending_confirmation_store.delete(from_number)
 
     try:
+        if groq_client is None:
+            raise RuntimeError("Groq client unavailable")
         classify_resp = groq_client.chat.completions.create(
             model=GROQ_MODEL,
             max_tokens=20,
@@ -299,6 +310,8 @@ def process_business_message(text: str, from_number: str, input_type: str = "tex
         return handle_query(event_type, from_number, text, reply_language, input_type)
 
     try:
+        if groq_client is None:
+            raise RuntimeError("Groq client unavailable")
         response = groq_client.chat.completions.create(
             model=GROQ_MODEL,
             max_tokens=512,

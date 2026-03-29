@@ -1,10 +1,14 @@
 import json
+import math
 import os
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import psycopg
 from dotenv import load_dotenv
 from psycopg.rows import dict_row
+
+from app.core.config import LOW_STOCK_ALERT_COOLDOWN_HOURS, LOW_STOCK_ALERT_DAYS, LOW_STOCK_THRESHOLD_QTY
 
 load_dotenv()
 
@@ -43,10 +47,12 @@ def init_db():
 
             _create_events_table(cur)
             _create_inventory_state_table(cur)
+            _ensure_inventory_state_columns(cur)
             _create_udhaar_table(cur)
             _create_pending_clarifications_table(cur)
             _create_pending_confirmations_table(cur)
             _create_processed_messages_table(cur)
+            _create_loan_consent_clicks_table(cur)
             _create_indexes(cur)
 
             if _table_exists(cur, "events_legacy"):
@@ -331,6 +337,9 @@ def _create_inventory_state_table(cur):
             estimated_days_remaining INTEGER,
             last_purchase_price DOUBLE PRECISION,
             avg_purchase_price DOUBLE PRECISION,
+            low_stock_threshold DOUBLE PRECISION NOT NULL DEFAULT 5,
+            last_low_stock_alert_at TIMESTAMPTZ,
+            last_low_stock_alert_qty DOUBLE PRECISION,
             last_event_id UUID REFERENCES events(id),
             last_updated TIMESTAMPTZ NOT NULL DEFAULT now(),
             UNIQUE(store_id, item_normalised),
@@ -338,6 +347,16 @@ def _create_inventory_state_table(cur):
         )
         """
     )
+
+
+def _ensure_inventory_state_columns(cur):
+    statements = [
+        "ALTER TABLE inventory_state ADD COLUMN IF NOT EXISTS low_stock_threshold DOUBLE PRECISION NOT NULL DEFAULT 5",
+        "ALTER TABLE inventory_state ADD COLUMN IF NOT EXISTS last_low_stock_alert_at TIMESTAMPTZ",
+        "ALTER TABLE inventory_state ADD COLUMN IF NOT EXISTS last_low_stock_alert_qty DOUBLE PRECISION",
+    ]
+    for statement in statements:
+        cur.execute(statement)
 
 
 def _create_udhaar_table(cur):
@@ -398,6 +417,21 @@ def _create_processed_messages_table(cur):
     )
 
 
+def _create_loan_consent_clicks_table(cur):
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS loan_consent_clicks (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            store_id TEXT NOT NULL,
+            source VARCHAR(50) NOT NULL,
+            button_id TEXT NOT NULL,
+            metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+        """
+    )
+
+
 def _create_indexes(cur):
     cur.execute("CREATE INDEX IF NOT EXISTS idx_events_store_time ON events (store_id, timestamp DESC)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_events_processed ON events (processed, timestamp DESC)")
@@ -408,6 +442,7 @@ def _create_indexes(cur):
     cur.execute("CREATE INDEX IF NOT EXISTS idx_pending_clarifications_updated_at ON pending_clarifications (updated_at DESC)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_pending_confirmations_updated_at ON pending_confirmations (updated_at DESC)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_processed_messages_processed_reserved ON processed_messages (processed, reserved_at DESC)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_loan_consent_clicks_store_created ON loan_consent_clicks (store_id, created_at DESC)")
 
 
 def _migrate_legacy_events(cur):
@@ -491,14 +526,26 @@ def _upsert_inventory_state(*, cur, store_id: str, event_id: str, event_type: st
     quantity = _to_float(item.get("quantity"))
     unit = item.get("unit")
     price = _to_float(item.get("price"))
+    current = _get_inventory_row(cur, store_id, item_id)
 
-    status = "unknown"
-    estimated_qty = None
-    last_restock_date = None
-    last_restock_qty = None
-    last_stockout_date = None
-    last_sale_date = None
-    estimated_days_remaining = None
+    previous_qty = _to_float(current.get("estimated_qty")) if current else None
+    previous_restock_qty = _to_float(current.get("last_restock_qty")) if current else None
+    low_stock_threshold = _to_float(current.get("low_stock_threshold")) if current else LOW_STOCK_THRESHOLD_QTY
+    low_stock_threshold = low_stock_threshold if low_stock_threshold is not None else LOW_STOCK_THRESHOLD_QTY
+
+    status = current.get("status") if current else "unknown"
+    estimated_qty = previous_qty
+    qty_unit = unit or (current.get("qty_unit") if current else None)
+    last_restock_date = current.get("last_restock_date") if current else None
+    last_restock_qty = previous_restock_qty
+    last_stockout_date = current.get("last_stockout_date") if current else None
+    last_sale_date = current.get("last_sale_date") if current else None
+    avg_daily_consumption = _to_float(current.get("avg_daily_consumption")) if current else None
+    estimated_days_remaining = current.get("estimated_days_remaining") if current else None
+    last_purchase_price = price if price is not None else (current.get("last_purchase_price") if current else None)
+    avg_purchase_price = current.get("avg_purchase_price") if current else None
+    last_low_stock_alert_at = current.get("last_low_stock_alert_at") if current else None
+    last_low_stock_alert_qty = current.get("last_low_stock_alert_qty") if current else None
 
     if event_type == "stockout":
         status = "stockout"
@@ -506,51 +553,87 @@ def _upsert_inventory_state(*, cur, store_id: str, event_id: str, event_type: st
         last_stockout_date = event_timestamp
         estimated_days_remaining = 0
     elif event_type == "low_stock":
-        status = "low_stock"
-        estimated_qty = quantity
+        estimated_qty = quantity if quantity is not None else estimated_qty
+        status = _status_from_qty(estimated_qty, low_stock_threshold)
+        estimated_days_remaining = _estimate_days_remaining(estimated_qty, avg_daily_consumption)
     elif event_type == "restock":
-        status = "in_stock"
-        estimated_qty = quantity
+        estimated_qty = quantity if quantity is not None else estimated_qty
+        status = _status_from_qty(estimated_qty, low_stock_threshold)
         last_restock_date = event_timestamp
-        last_restock_qty = quantity
+        last_restock_qty = estimated_qty
+        estimated_days_remaining = _estimate_days_remaining(estimated_qty, avg_daily_consumption)
+        if estimated_qty is None or estimated_qty > low_stock_threshold:
+            last_low_stock_alert_at = None
+            last_low_stock_alert_qty = None
     elif event_type == "sale":
-        status = "in_stock"
         last_sale_date = event_timestamp
+        if quantity is not None and estimated_qty is not None:
+            estimated_qty = max(estimated_qty - quantity, 0.0)
+        status = _status_from_qty(estimated_qty, low_stock_threshold)
+        if estimated_qty == 0:
+            last_stockout_date = event_timestamp
+        avg_daily_consumption = _calculate_avg_daily_consumption(
+            current_qty=estimated_qty,
+            last_restock_qty=last_restock_qty,
+            last_restock_date=last_restock_date,
+            event_timestamp=event_timestamp,
+            fallback_avg=avg_daily_consumption,
+        )
+        estimated_days_remaining = _estimate_days_remaining(estimated_qty, avg_daily_consumption)
     elif event_type == "price_change":
-        status = "unknown"
+        status = status or "unknown"
+
+    avg_purchase_price = _merge_average_price(avg_purchase_price, price)
 
     cur.execute(
         """
         INSERT INTO inventory_state (
-            store_id,item_normalised,status,estimated_qty,qty_unit,last_restock_date,last_restock_qty,last_stockout_date,last_sale_date,estimated_days_remaining,last_purchase_price,avg_purchase_price,last_event_id,last_updated
+            store_id, item_normalised, status, estimated_qty, qty_unit, last_restock_date,
+            last_restock_qty, last_stockout_date, last_sale_date, avg_daily_consumption,
+            estimated_days_remaining, last_purchase_price, avg_purchase_price,
+            low_stock_threshold, last_low_stock_alert_at, last_low_stock_alert_qty,
+            last_event_id, last_updated
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (store_id, item_normalised) DO UPDATE SET
             status = EXCLUDED.status,
-            estimated_qty = COALESCE(EXCLUDED.estimated_qty, inventory_state.estimated_qty),
+            estimated_qty = EXCLUDED.estimated_qty,
             qty_unit = COALESCE(EXCLUDED.qty_unit, inventory_state.qty_unit),
             last_restock_date = COALESCE(EXCLUDED.last_restock_date, inventory_state.last_restock_date),
             last_restock_qty = COALESCE(EXCLUDED.last_restock_qty, inventory_state.last_restock_qty),
             last_stockout_date = COALESCE(EXCLUDED.last_stockout_date, inventory_state.last_stockout_date),
             last_sale_date = COALESCE(EXCLUDED.last_sale_date, inventory_state.last_sale_date),
+            avg_daily_consumption = COALESCE(EXCLUDED.avg_daily_consumption, inventory_state.avg_daily_consumption),
             estimated_days_remaining = COALESCE(EXCLUDED.estimated_days_remaining, inventory_state.estimated_days_remaining),
             last_purchase_price = COALESCE(EXCLUDED.last_purchase_price, inventory_state.last_purchase_price),
             avg_purchase_price = COALESCE(EXCLUDED.avg_purchase_price, inventory_state.avg_purchase_price),
+            low_stock_threshold = COALESCE(EXCLUDED.low_stock_threshold, inventory_state.low_stock_threshold),
+            last_low_stock_alert_at = EXCLUDED.last_low_stock_alert_at,
+            last_low_stock_alert_qty = EXCLUDED.last_low_stock_alert_qty,
             last_event_id = EXCLUDED.last_event_id,
             last_updated = EXCLUDED.last_updated
         """,
-        (store_id, item_id, status, estimated_qty, unit, last_restock_date, last_restock_qty, last_stockout_date, last_sale_date, estimated_days_remaining, price, price, event_id, event_timestamp),
+        (
+            store_id,
+            item_id,
+            status,
+            estimated_qty,
+            qty_unit,
+            last_restock_date,
+            last_restock_qty,
+            last_stockout_date,
+            last_sale_date,
+            avg_daily_consumption,
+            estimated_days_remaining,
+            last_purchase_price,
+            avg_purchase_price,
+            low_stock_threshold,
+            last_low_stock_alert_at,
+            last_low_stock_alert_qty,
+            event_id,
+            event_timestamp,
+        ),
     )
-
-    if event_type == "sale" and quantity is not None:
-        cur.execute(
-            """
-            UPDATE inventory_state
-            SET estimated_qty = CASE WHEN estimated_qty IS NULL THEN NULL ELSE GREATEST(estimated_qty - %s, 0) END
-            WHERE store_id = %s AND item_normalised = %s
-            """,
-            (quantity, store_id, item_id),
-        )
 
 
 def _upsert_udhaar_state(*, cur, store_id: str, event_id: str, event_type: str, extracted_data: dict[str, Any], event_timestamp):
@@ -579,6 +662,60 @@ def _upsert_udhaar_state(*, cur, store_id: str, event_id: str, event_type: str, 
     )
 
 
+def _get_inventory_row(cur, store_id: str, item_id: str) -> dict[str, Any] | None:
+    cur.execute(
+        """
+        SELECT estimated_qty, qty_unit, status, last_restock_date, last_restock_qty, last_stockout_date,
+               last_sale_date, avg_daily_consumption, estimated_days_remaining, last_purchase_price,
+               avg_purchase_price, low_stock_threshold, last_low_stock_alert_at, last_low_stock_alert_qty
+        FROM inventory_state
+        WHERE store_id = %s AND item_normalised = %s
+        """,
+        (store_id, item_id),
+    )
+    return cur.fetchone()
+
+
+def _calculate_avg_daily_consumption(*, current_qty: float | None, last_restock_qty: float | None, last_restock_date, event_timestamp, fallback_avg: float | None) -> float | None:
+    if current_qty is None or last_restock_qty is None or not last_restock_date:
+        return fallback_avg
+    consumed_since_restock = max(last_restock_qty - current_qty, 0.0)
+    elapsed = event_timestamp - last_restock_date
+    elapsed_days = max(elapsed.total_seconds() / 86400, 1 / 24)
+    if consumed_since_restock <= 0:
+        return fallback_avg
+    observed_avg = consumed_since_restock / elapsed_days
+    if fallback_avg is None:
+        return observed_avg
+    return (fallback_avg + observed_avg) / 2
+
+
+def _estimate_days_remaining(estimated_qty: float | None, avg_daily_consumption: float | None) -> int | None:
+    if estimated_qty is None or avg_daily_consumption is None or avg_daily_consumption <= 0:
+        return None
+    return max(0, math.ceil(estimated_qty / avg_daily_consumption))
+
+
+def _status_from_qty(estimated_qty: float | None, low_stock_threshold: float) -> str:
+    if estimated_qty is None:
+        return "unknown"
+    if estimated_qty <= 0:
+        return "stockout"
+    if estimated_qty <= low_stock_threshold:
+        return "low_stock"
+    return "in_stock"
+
+
+def _merge_average_price(previous_avg, new_price):
+    previous_avg = _to_float(previous_avg)
+    new_price = _to_float(new_price)
+    if new_price is None:
+        return previous_avg
+    if previous_avg is None:
+        return new_price
+    return (previous_avg + new_price) / 2
+
+
 def _to_float(value: Any) -> float | None:
     if value is None or value == "":
         return None
@@ -594,7 +731,8 @@ def query_inventory(store_id: str) -> list[dict[str, Any]]:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT item_normalised, status, estimated_qty, qty_unit, last_restock_date, last_updated
+                SELECT item_normalised, status, estimated_qty, qty_unit, last_restock_date, last_updated,
+                       avg_daily_consumption, estimated_days_remaining, low_stock_threshold
                 FROM inventory_state
                 WHERE store_id = %s
                 ORDER BY CASE status WHEN 'stockout' THEN 1 WHEN 'low_stock' THEN 2 WHEN 'in_stock' THEN 3 ELSE 4 END, last_updated DESC
@@ -624,5 +762,125 @@ def query_udhaar(store_id: str) -> list[dict[str, Any]]:
         conn.close()
 
 
+def query_low_stock_alert_candidates(store_id: str | None = None) -> list[dict[str, Any]]:
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            sql = """
+                SELECT store_id, item_normalised, estimated_qty, qty_unit, avg_daily_consumption,
+                       estimated_days_remaining, low_stock_threshold, last_low_stock_alert_at,
+                       last_low_stock_alert_qty, last_updated
+                FROM inventory_state
+                WHERE estimated_qty IS NOT NULL
+                  AND status IN ('in_stock', 'low_stock', 'stockout')
+                  AND (
+                        estimated_qty <= COALESCE(low_stock_threshold, %s)
+                        OR (
+                            estimated_days_remaining IS NOT NULL
+                            AND estimated_days_remaining <= %s
+                            AND avg_daily_consumption IS NOT NULL
+                            AND avg_daily_consumption > 0
+                        )
+                  )
+            """
+            params: list[Any] = [LOW_STOCK_THRESHOLD_QTY, LOW_STOCK_ALERT_DAYS]
+            if store_id:
+                sql += " AND store_id = %s"
+                params.append(store_id)
+            sql += " ORDER BY last_updated DESC"
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+            cutoff = timedelta(hours=LOW_STOCK_ALERT_COOLDOWN_HOURS)
+            filtered = []
+            now = datetime.now(timezone.utc)
+            for row in rows:
+                last_alert_at = row.get("last_low_stock_alert_at")
+                last_alert_qty = _to_float(row.get("last_low_stock_alert_qty"))
+                estimated_qty = _to_float(row.get("estimated_qty"))
+                if last_alert_at and now - last_alert_at < cutoff:
+                    if last_alert_qty is not None and estimated_qty is not None and estimated_qty >= last_alert_qty:
+                        continue
+                    if last_alert_qty is None:
+                        continue
+                filtered.append(row)
+            return filtered
+    finally:
+        conn.close()
+
+
+def mark_low_stock_alert_sent(store_id: str, item_normalised: str, estimated_qty: float | None):
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE inventory_state
+                SET last_low_stock_alert_at = now(),
+                    last_low_stock_alert_qty = %s,
+                    last_updated = last_updated
+                WHERE store_id = %s AND item_normalised = %s
+                """,
+                (estimated_qty, store_id, item_normalised),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def query_store_last_language(store_id: str) -> str | None:
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT language
+                FROM events
+                WHERE store_id = %s AND language IS NOT NULL AND language != ''
+                ORDER BY timestamp DESC
+                LIMIT 1
+                """,
+                (store_id,),
+            )
+            row = cur.fetchone()
+            return row["language"] if row else None
+    finally:
+        conn.close()
+
+
+
+def log_loan_consent_click(store_id: str, source: str, button_id: str, metadata: dict[str, Any] | None = None):
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO loan_consent_clicks (store_id, source, button_id, metadata)
+                VALUES (%s, %s, %s, %s::jsonb)
+                """,
+                (store_id, source, button_id, _json_dumps(metadata)),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def query_loan_consent_clicks(store_id: str) -> list[dict[str, Any]]:
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT store_id, source, button_id, metadata, created_at
+                FROM loan_consent_clicks
+                WHERE store_id = %s
+                ORDER BY created_at DESC
+                """,
+                (store_id,),
+            )
+            return cur.fetchall()
+    finally:
+        conn.close()
+
 def _json_dumps(value: dict[str, Any] | None) -> str:
     return json.dumps(value or {}, ensure_ascii=False)
+

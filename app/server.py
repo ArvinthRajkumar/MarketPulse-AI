@@ -6,7 +6,17 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 
-from app.core.config import APP_TITLE, TEST_API_KEY, VERIFY_TOKEN, logger
+from app.core.config import ALERTS_API_KEY, APP_TITLE, TEST_API_KEY, VERIFY_TOKEN, logger
+from app.services.alert_service import (
+    LOAN_BUTTON_GET_PREFIX,
+    LOAN_BUTTON_LATER_PREFIX,
+    WORKING_CAPITAL_CHECK_ID,
+    WORKING_CAPITAL_NOT_NOW_ID,
+    handle_loan_offer_button,
+    handle_working_capital_button,
+    send_low_stock_alerts,
+    send_working_capital_offer,
+)
 from app.services.audio_utils import AUDIO_FALLBACK, cleanup_audio, download_audio_from_url, download_whatsapp_audio, transcribe_audio_sarvam
 from app.services.message_processor import BUTTON_CONFIRM_ID, BUTTON_EDIT_ID, cancel_pending_event, confirm_pending_event, process_business_message
 from app.services.whatsapp_utils import is_safe_url, send_whatsapp_buttons, send_whatsapp_message, verify_webhook_signature
@@ -70,6 +80,9 @@ async def receive_message(request: Request):
 
     processing_completed = False
     try:
+        trigger_low_stock_scan_store_id = None
+        trigger_working_capital_offer_store_id = None
+
         if msg_type == "text":
             text = sanitize_input(message["text"]["body"])
             logger.info("Text from %s (%d chars)", from_number, len(text))
@@ -80,8 +93,14 @@ async def receive_message(request: Request):
             logger.info("Interactive reply from %s button_id=%s", from_number, button_id)
             if button_id == BUTTON_CONFIRM_ID:
                 result = confirm_pending_event(from_number)
+                trigger_low_stock_scan_store_id = result.get("trigger_low_stock_scan_store_id") if result.get("trigger_low_stock_scan") else None
+                trigger_working_capital_offer_store_id = result.get("trigger_working_capital_offer_store_id") if result.get("trigger_working_capital_offer") else None
             elif button_id == BUTTON_EDIT_ID:
                 result = cancel_pending_event(from_number)
+            elif button_id and (button_id.startswith(LOAN_BUTTON_GET_PREFIX) or button_id.startswith(LOAN_BUTTON_LATER_PREFIX)):
+                result = await handle_loan_offer_button(from_number, button_id)
+            elif button_id in {WORKING_CAPITAL_CHECK_ID, WORKING_CAPITAL_NOT_NOW_ID}:
+                result = await handle_working_capital_button(from_number, button_id)
             else:
                 result = {"ai_reply": "Unsupported action.", "language": "english"}
         elif msg_type == "audio":
@@ -118,6 +137,10 @@ async def receive_message(request: Request):
         else:
             reply = result.get("clarification_question") if result.get("needs_clarification") else result.get("ai_reply")
             await _send_best_effort(from_number, reply)
+            if trigger_low_stock_scan_store_id:
+                await send_low_stock_alerts(trigger_low_stock_scan_store_id)
+            if trigger_working_capital_offer_store_id:
+                await send_working_capital_offer(trigger_working_capital_offer_store_id, result.get("language"))
 
         processed_store.mark_processed(message_id)
         processing_completed = True
@@ -191,6 +214,18 @@ async def test_message(request: Request):
         raise HTTPException(status_code=400, detail="message or audio_url field is required")
 
     return process_business_message(sanitize_input(text), from_number)
+
+
+@app.post("/internal/low-stock-alerts")
+async def trigger_low_stock_alerts(request: Request):
+    if ALERTS_API_KEY:
+        provided_key = request.headers.get("X-API-Key", "")
+        if not hmac.compare_digest(provided_key, ALERTS_API_KEY):
+            raise HTTPException(status_code=403, detail="Invalid API key")
+
+    body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
+    store_id = body.get("store_id") if isinstance(body, dict) else None
+    return await send_low_stock_alerts(store_id)
 
 
 @app.get("/health")
