@@ -15,10 +15,13 @@ def _groq_response(payload: str):
 
 class MessageProcessorTests(unittest.TestCase):
     def setUp(self):
+        self.original_use_database = pending_store.use_database
+        pending_store.use_database = False
         pending_store.data = {}
 
     def tearDown(self):
         pending_store.data = {}
+        pending_store.use_database = self.original_use_database
 
     @patch("app.services.message_processor.understand_message")
     def test_prompt_injection_is_rejected_without_db_writes(self, mock_understand):

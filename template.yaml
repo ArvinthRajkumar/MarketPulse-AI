@@ -1,0 +1,54 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: MarketPulse AI on AWS Lambda and API Gateway
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 29
+    MemorySize: 1024
+    Environment:
+      Variables:
+        GROQ_API_KEY: ''
+        WHATSAPP_TOKEN: ''
+        WHATSAPP_PHONE_NUMBER_ID: ''
+        VERIFY_TOKEN: ''
+        DATABASE_URL: ''
+        TEST_API_KEY: ''
+
+Resources:
+  MarketPulseApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowHeaders:
+          - '*'
+        AllowMethods:
+          - GET
+          - POST
+        AllowOrigins:
+          - '*'
+
+  MarketPulseFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: lambda_handler.handler
+      Events:
+        Root:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref MarketPulseApi
+            Path: /
+            Method: ANY
+        Proxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref MarketPulseApi
+            Path: /{proxy+}
+            Method: ANY
+
+Outputs:
+  ApiUrl:
+    Description: API Gateway endpoint URL
+    Value: !Sub 'https://${MarketPulseApi}.execute-api.${AWS::Region}.amazonaws.com'
