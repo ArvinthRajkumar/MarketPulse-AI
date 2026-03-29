@@ -20,6 +20,13 @@ env/
 # Runtime state
 pending_clarifications.json
 
+# Lambda / deploy artifacts
+.aws-lambda-build/
+.aws-lambda-zip/
+.docker-config/
+lambda-env.json
+lambda_function_payload.zip
+
 # Claude Code
 .claude/
 CLAUDE.md

@@ -61,8 +61,30 @@ This project is now Lambda-ready.
 ### What changed
 
 - FastAPI is exposed to Lambda through `Mangum` in [lambda_handler.py](/d:/Projects/MarketPulse/MarketPulse%20AI/lambda_handler.py)
-- webhook deduplication and pending clarifications now use Postgres instead of local JSON files
+- webhook deduplication, pending clarifications, and pending confirmations use Postgres instead of local JSON files
 - [template.yaml](/d:/Projects/MarketPulse/MarketPulse%20AI/template.yaml) provides an AWS SAM deployment template for Lambda + HTTP API Gateway
+
+### GitHub Actions auto-deploy
+
+A ready workflow is included at [.github/workflows/deploy-lambda.yml](/d:/Projects/MarketPulse/MarketPulse%20AI/.github/workflows/deploy-lambda.yml).
+
+Add these GitHub repository secrets before using it:
+
+- `AWS_ACCESS_KEY_ID`
+- `AWS_SECRET_ACCESS_KEY`
+- `AWS_REGION`
+- `AWS_LAMBDA_FUNCTION_NAME`
+
+Recommended values for your current setup:
+
+- `AWS_REGION`: `ap-south-1`
+- `AWS_LAMBDA_FUNCTION_NAME`: `marketpulse-ai`
+
+Behavior:
+
+- runs tests on every push to `main`
+- builds the Lambda zip on GitHub Actions
+- updates the existing Lambda function automatically
 
 ### Deploy with AWS SAM
 

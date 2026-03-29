@@ -12,11 +12,7 @@ from app.core.config import PHONE_NUMBER_ID, WHATSAPP_APP_SECRET, WHATSAPP_TOKEN
 def verify_webhook_signature(payload: bytes, signature: str) -> bool:
     if not WHATSAPP_APP_SECRET:
         return True
-    expected = "sha256=" + hmac.new(
-        WHATSAPP_APP_SECRET.encode(),
-        payload,
-        hashlib.sha256,
-    ).hexdigest()
+    expected = "sha256=" + hmac.new(WHATSAPP_APP_SECRET.encode(), payload, hashlib.sha256).hexdigest()
     return hmac.compare_digest(signature, expected)
 
 
@@ -33,16 +29,47 @@ def is_safe_url(url: str) -> bool:
 
 
 async def send_whatsapp_message(to: str, text: str):
-    url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
-    headers = {
-        "Authorization": f"Bearer {WHATSAPP_TOKEN}",
-        "Content-Type": "application/json",
-    }
     payload = {
         "messaging_product": "whatsapp",
         "to": to,
         "type": "text",
         "text": {"body": text},
+    }
+    await _post_whatsapp_payload(to, payload)
+
+
+async def send_whatsapp_buttons(to: str, body_text: str, buttons: list[dict[str, str]], footer_text: str | None = None, header_text: str | None = None):
+    action_buttons = [
+        {
+            "type": "reply",
+            "reply": {"id": button["id"], "title": button["title"]},
+        }
+        for button in buttons[:3]
+    ]
+    interactive: dict[str, object] = {
+        "type": "button",
+        "body": {"text": body_text},
+        "action": {"buttons": action_buttons},
+    }
+    if header_text:
+        interactive["header"] = {"type": "text", "text": header_text}
+    if footer_text:
+        interactive["footer"] = {"text": footer_text}
+
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": to,
+        "type": "interactive",
+        "interactive": interactive,
+    }
+    await _post_whatsapp_payload(to, payload)
+
+
+async def _post_whatsapp_payload(to: str, payload: dict):
+    url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
+    headers = {
+        "Authorization": f"Bearer {WHATSAPP_TOKEN}",
+        "Content-Type": "application/json",
     }
     async with httpx.AsyncClient() as client:
         resp = await client.post(url, json=payload, headers=headers)

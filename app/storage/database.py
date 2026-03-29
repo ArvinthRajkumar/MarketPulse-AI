@@ -45,6 +45,7 @@ def init_db():
             _create_inventory_state_table(cur)
             _create_udhaar_table(cur)
             _create_pending_clarifications_table(cur)
+            _create_pending_confirmations_table(cur)
             _create_processed_messages_table(cur)
             _create_indexes(cur)
 
@@ -73,7 +74,6 @@ def save_event(
     processing_error: str | None = None,
     process_now: bool = False,
 ) -> str:
-    """Persist an immutable event row and optionally update projections."""
     normalized_event_type = event_type if event_type in EVENT_TYPES else "unknown"
 
     conn = get_connection()
@@ -135,15 +135,7 @@ def save_event(
         conn.close()
 
 
-def apply_event_projections(
-    *,
-    cur,
-    event_id: str,
-    store_id: str,
-    event_type: str,
-    extracted_data: dict[str, Any],
-    event_timestamp,
-):
+def apply_event_projections(*, cur, event_id: str, store_id: str, event_type: str, extracted_data: dict[str, Any], event_timestamp):
     items = _extract_items(extracted_data)
 
     if event_type in {"stockout", "low_stock", "restock", "sale", "price_change"}:
@@ -211,36 +203,54 @@ def release_processed_message(message_id: str):
     conn = get_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute(
-                "DELETE FROM processed_messages WHERE message_id = %s AND processed = FALSE",
-                (message_id,),
-            )
+            cur.execute("DELETE FROM processed_messages WHERE message_id = %s AND processed = FALSE", (message_id,))
         conn.commit()
     finally:
         conn.close()
 
 
 def get_pending_clarification(store_id: str) -> dict[str, Any] | None:
+    return _get_json_payload("pending_clarifications", store_id)
+
+
+def set_pending_clarification(store_id: str, payload: dict[str, Any]):
+    _upsert_json_payload("pending_clarifications", store_id, payload)
+
+
+def delete_pending_clarification(store_id: str):
+    _delete_json_payload("pending_clarifications", store_id)
+
+
+def get_pending_confirmation(store_id: str) -> dict[str, Any] | None:
+    return _get_json_payload("pending_confirmations", store_id)
+
+
+def set_pending_confirmation(store_id: str, payload: dict[str, Any]):
+    _upsert_json_payload("pending_confirmations", store_id, payload)
+
+
+def delete_pending_confirmation(store_id: str):
+    _delete_json_payload("pending_confirmations", store_id)
+
+
+def _get_json_payload(table_name: str, store_id: str) -> dict[str, Any] | None:
     conn = get_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute(
-                "SELECT payload FROM pending_clarifications WHERE store_id = %s",
-                (store_id,),
-            )
+            cur.execute(f"SELECT payload FROM {table_name} WHERE store_id = %s", (store_id,))
             row = cur.fetchone()
             return row["payload"] if row else None
     finally:
         conn.close()
 
 
-def set_pending_clarification(store_id: str, payload: dict[str, Any]):
+def _upsert_json_payload(table_name: str, store_id: str, payload: dict[str, Any]):
     conn = get_connection()
     try:
         with conn.cursor() as cur:
             cur.execute(
-                """
-                INSERT INTO pending_clarifications (store_id, payload, updated_at)
+                f"""
+                INSERT INTO {table_name} (store_id, payload, updated_at)
                 VALUES (%s, %s::jsonb, now())
                 ON CONFLICT (store_id) DO UPDATE SET
                     payload = EXCLUDED.payload,
@@ -253,11 +263,11 @@ def set_pending_clarification(store_id: str, payload: dict[str, Any]):
         conn.close()
 
 
-def delete_pending_clarification(store_id: str):
+def _delete_json_payload(table_name: str, store_id: str):
     conn = get_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute("DELETE FROM pending_clarifications WHERE store_id = %s", (store_id,))
+            cur.execute(f"DELETE FROM {table_name} WHERE store_id = %s", (store_id,))
         conn.commit()
     finally:
         conn.close()
@@ -266,7 +276,6 @@ def delete_pending_clarification(store_id: str):
 def _legacy_events_table_present(cur) -> bool:
     if not _table_exists(cur, "events"):
         return False
-
     cur.execute(
         """
         SELECT column_name
@@ -296,18 +305,7 @@ def _create_events_table(cur):
             processed BOOLEAN NOT NULL DEFAULT FALSE,
             processing_error TEXT,
             CHECK (event_type IN (
-                'stockout',
-                'restock',
-                'sale',
-                'udhaar_given',
-                'udhaar_collected',
-                'low_stock',
-                'price_change',
-                'traffic_signal',
-                'supplier_info',
-                'stock_query',
-                'udhaar_query',
-                'unknown'
+                'stockout','restock','sale','udhaar_given','udhaar_collected','low_stock','price_change','traffic_signal','supplier_info','stock_query','udhaar_query','unknown'
             ))
         )
         """
@@ -375,6 +373,18 @@ def _create_pending_clarifications_table(cur):
     )
 
 
+def _create_pending_confirmations_table(cur):
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS pending_confirmations (
+            store_id TEXT PRIMARY KEY,
+            payload JSONB NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+        """
+    )
+
+
 def _create_processed_messages_table(cur):
     cur.execute(
         """
@@ -396,6 +406,7 @@ def _create_indexes(cur):
     cur.execute("CREATE INDEX IF NOT EXISTS idx_inventory_store_status ON inventory_state (store_id, status)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_udhaar_store_customer ON udhaar (store_id, customer_name)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_pending_clarifications_updated_at ON pending_clarifications (updated_at DESC)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_pending_confirmations_updated_at ON pending_confirmations (updated_at DESC)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_processed_messages_processed_reserved ON processed_messages (processed, reserved_at DESC)")
 
 
@@ -437,8 +448,7 @@ def _table_exists(cur, table_name: str) -> bool:
     cur.execute(
         """
         SELECT EXISTS (
-            SELECT 1
-            FROM information_schema.tables
+            SELECT 1 FROM information_schema.tables
             WHERE table_schema = 'public' AND table_name = %s
         ) AS exists
         """,
@@ -454,12 +464,7 @@ def _extract_items(extracted_data: dict[str, Any]) -> list[dict[str, Any]]:
         for item in items:
             if not isinstance(item, dict):
                 continue
-            item_id = (
-                item.get("canonical_id")
-                or item.get("item_normalised")
-                or item.get("item_normalized")
-                or item.get("item")
-            )
+            item_id = item.get("canonical_id") or item.get("item_normalised") or item.get("item_normalized") or item.get("item")
             normalized_items.append(
                 {
                     "item_normalised": item_id,
@@ -470,20 +475,14 @@ def _extract_items(extracted_data: dict[str, Any]) -> list[dict[str, Any]]:
             )
         return normalized_items
 
-    item_id = (
-        extracted_data.get("item_normalised")
-        or extracted_data.get("item_normalized")
-        or extracted_data.get("canonical_id")
-    )
+    item_id = extracted_data.get("item_normalised") or extracted_data.get("item_normalized") or extracted_data.get("canonical_id")
     if item_id:
-        return [
-            {
-                "item_normalised": item_id,
-                "quantity": extracted_data.get("quantity", extracted_data.get("qty")),
-                "unit": extracted_data.get("unit"),
-                "price": extracted_data.get("price"),
-            }
-        ]
+        return [{
+            "item_normalised": item_id,
+            "quantity": extracted_data.get("quantity", extracted_data.get("qty")),
+            "unit": extracted_data.get("unit"),
+            "price": extracted_data.get("price"),
+        }]
     return []
 
 
@@ -523,20 +522,7 @@ def _upsert_inventory_state(*, cur, store_id: str, event_id: str, event_type: st
     cur.execute(
         """
         INSERT INTO inventory_state (
-            store_id,
-            item_normalised,
-            status,
-            estimated_qty,
-            qty_unit,
-            last_restock_date,
-            last_restock_qty,
-            last_stockout_date,
-            last_sale_date,
-            estimated_days_remaining,
-            last_purchase_price,
-            avg_purchase_price,
-            last_event_id,
-            last_updated
+            store_id,item_normalised,status,estimated_qty,qty_unit,last_restock_date,last_restock_qty,last_stockout_date,last_sale_date,estimated_days_remaining,last_purchase_price,avg_purchase_price,last_event_id,last_updated
         )
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (store_id, item_normalised) DO UPDATE SET
@@ -553,32 +539,14 @@ def _upsert_inventory_state(*, cur, store_id: str, event_id: str, event_type: st
             last_event_id = EXCLUDED.last_event_id,
             last_updated = EXCLUDED.last_updated
         """,
-        (
-            store_id,
-            item_id,
-            status,
-            estimated_qty,
-            unit,
-            last_restock_date,
-            last_restock_qty,
-            last_stockout_date,
-            last_sale_date,
-            estimated_days_remaining,
-            price,
-            price,
-            event_id,
-            event_timestamp,
-        ),
+        (store_id, item_id, status, estimated_qty, unit, last_restock_date, last_restock_qty, last_stockout_date, last_sale_date, estimated_days_remaining, price, price, event_id, event_timestamp),
     )
 
     if event_type == "sale" and quantity is not None:
         cur.execute(
             """
             UPDATE inventory_state
-            SET estimated_qty = CASE
-                    WHEN estimated_qty IS NULL THEN NULL
-                    ELSE GREATEST(estimated_qty - %s, 0)
-                END
+            SET estimated_qty = CASE WHEN estimated_qty IS NULL THEN NULL ELSE GREATEST(estimated_qty - %s, 0) END
             WHERE store_id = %s AND item_normalised = %s
             """,
             (quantity, store_id, item_id),
@@ -588,24 +556,15 @@ def _upsert_inventory_state(*, cur, store_id: str, event_id: str, event_type: st
 def _upsert_udhaar_state(*, cur, store_id: str, event_id: str, event_type: str, extracted_data: dict[str, Any], event_timestamp):
     customer_name = (extracted_data.get("party_name") or extracted_data.get("customer_name") or "").strip()
     amount = _to_float(extracted_data.get("total_amount"))
-
     if not customer_name or amount is None:
         return
-
     transaction_type = "given" if event_type == "udhaar_given" else "collected"
     delta = amount if transaction_type == "given" else -amount
 
     cur.execute(
         """
         INSERT INTO udhaar (
-            store_id,
-            customer_name,
-            balance,
-            last_transaction_date,
-            last_transaction_type,
-            last_transaction_amount,
-            last_event_id,
-            updated_at
+            store_id, customer_name, balance, last_transaction_date, last_transaction_type, last_transaction_amount, last_event_id, updated_at
         )
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (store_id, customer_name) DO UPDATE SET
@@ -616,16 +575,7 @@ def _upsert_udhaar_state(*, cur, store_id: str, event_id: str, event_type: str, 
             last_event_id = EXCLUDED.last_event_id,
             updated_at = EXCLUDED.updated_at
         """,
-        (
-            store_id,
-            customer_name,
-            delta,
-            event_timestamp,
-            transaction_type,
-            amount,
-            event_id,
-            event_timestamp,
-        ),
+        (store_id, customer_name, delta, event_timestamp, transaction_type, amount, event_id, event_timestamp),
     )
 
 
@@ -639,29 +589,15 @@ def _to_float(value: Any) -> float | None:
 
 
 def query_inventory(store_id: str) -> list[dict[str, Any]]:
-    """Return all inventory items for a store, sorted by status priority."""
     conn = get_connection()
     try:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT
-                    item_normalised,
-                    status,
-                    estimated_qty,
-                    qty_unit,
-                    last_restock_date,
-                    last_updated
+                SELECT item_normalised, status, estimated_qty, qty_unit, last_restock_date, last_updated
                 FROM inventory_state
                 WHERE store_id = %s
-                ORDER BY
-                    CASE status
-                        WHEN 'stockout' THEN 1
-                        WHEN 'low_stock' THEN 2
-                        WHEN 'in_stock' THEN 3
-                        ELSE 4
-                    END,
-                    last_updated DESC
+                ORDER BY CASE status WHEN 'stockout' THEN 1 WHEN 'low_stock' THEN 2 WHEN 'in_stock' THEN 3 ELSE 4 END, last_updated DESC
                 """,
                 (store_id,),
             )
@@ -671,18 +607,12 @@ def query_inventory(store_id: str) -> list[dict[str, Any]]:
 
 
 def query_udhaar(store_id: str) -> list[dict[str, Any]]:
-    """Return all udhaar (credit) records for a store with non-zero balance."""
     conn = get_connection()
     try:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT
-                    customer_name,
-                    balance,
-                    last_transaction_date,
-                    last_transaction_type,
-                    last_transaction_amount
+                SELECT customer_name, balance, last_transaction_date, last_transaction_type, last_transaction_amount
                 FROM udhaar
                 WHERE store_id = %s AND balance != 0
                 ORDER BY balance DESC

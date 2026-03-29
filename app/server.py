@@ -1,23 +1,20 @@
 import hmac
 import json
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 
-from app.services.audio_utils import (
-    AUDIO_FALLBACK,
-    cleanup_audio,
-    download_audio_from_url,
-    download_whatsapp_audio,
-    transcribe_audio_sarvam,
-)
 from app.core.config import APP_TITLE, TEST_API_KEY, VERIFY_TOKEN, logger
+from app.services.audio_utils import AUDIO_FALLBACK, cleanup_audio, download_audio_from_url, download_whatsapp_audio, transcribe_audio_sarvam
+from app.services.message_processor import BUTTON_CONFIRM_ID, BUTTON_EDIT_ID, cancel_pending_event, confirm_pending_event, process_business_message
+from app.services.whatsapp_utils import is_safe_url, send_whatsapp_buttons, send_whatsapp_message, verify_webhook_signature
 from app.storage.database import init_db
-from app.utils.input_utils import sanitize_input
-from app.services.message_processor import process_business_message
 from app.storage.state_store import processed_store
-from app.services.whatsapp_utils import is_safe_url, send_whatsapp_message, verify_webhook_signature
+from app.utils.input_utils import sanitize_input
+
+STALE_MESSAGE_MAX_AGE_SECONDS = 600
 
 
 @asynccontextmanager
@@ -60,7 +57,12 @@ async def receive_message(request: Request):
     msg_type = message.get("type")
     message_id = message.get("id")
     from_number = message["from"]
+    message_timestamp = _parse_message_timestamp(message.get("timestamp"))
     logger.info("Received msg_type=%s from %s message_id=%s", msg_type, from_number, message_id)
+
+    if _is_stale_message(message_timestamp):
+        logger.info("Ignoring stale WhatsApp delivery for message_id=%s timestamp=%s", message_id, message_timestamp)
+        return {"status": "ok", "stale": True}
 
     if not processed_store.reserve(message_id):
         logger.info("Skipping duplicate WhatsApp delivery for message_id=%s", message_id)
@@ -72,6 +74,16 @@ async def receive_message(request: Request):
             text = sanitize_input(message["text"]["body"])
             logger.info("Text from %s (%d chars)", from_number, len(text))
             result = process_business_message(text, from_number)
+        elif msg_type == "interactive":
+            button_reply = ((message.get("interactive") or {}).get("button_reply") or {})
+            button_id = button_reply.get("id")
+            logger.info("Interactive reply from %s button_id=%s", from_number, button_id)
+            if button_id == BUTTON_CONFIRM_ID:
+                result = confirm_pending_event(from_number)
+            elif button_id == BUTTON_EDIT_ID:
+                result = cancel_pending_event(from_number)
+            else:
+                result = {"ai_reply": "Unsupported action.", "language": "english"}
         elif msg_type == "audio":
             media_id = message["audio"].get("id")
             logger.info("Voice note from %s, media_id=%s", from_number, media_id)
@@ -101,8 +113,12 @@ async def receive_message(request: Request):
             processing_completed = True
             return {"status": "ok"}
 
-        reply = result.get("clarification_question") if result.get("needs_clarification") else result.get("ai_reply")
-        await _send_best_effort(from_number, reply)
+        if result.get("needs_confirmation"):
+            await _send_buttons(from_number, result["confirmation_text"], result["confirmation_buttons"], footer=result.get("confirmation_footer"))
+        else:
+            reply = result.get("clarification_question") if result.get("needs_clarification") else result.get("ai_reply")
+            await _send_best_effort(from_number, reply)
+
         processed_store.mark_processed(message_id)
         processing_completed = True
         return {"status": "ok"}
@@ -116,6 +132,29 @@ async def _send_best_effort(to: str, text: str):
         await send_whatsapp_message(to, text)
     except Exception as exc:
         logger.error("WhatsApp send error: %s", exc)
+
+
+async def _send_buttons(to: str, text: str, buttons: list[dict[str, str]], footer: str | None = None):
+    try:
+        await send_whatsapp_buttons(to, text, buttons, footer_text=footer)
+    except Exception as exc:
+        logger.error("WhatsApp interactive send error: %s", exc)
+        fallback_text = f"{text}\n\nReply with CONFIRM or EDIT."
+        await _send_best_effort(to, fallback_text)
+
+
+def _parse_message_timestamp(timestamp_value) -> int | None:
+    try:
+        return int(str(timestamp_value)) if timestamp_value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_stale_message(message_timestamp: int | None, max_age_seconds: int = STALE_MESSAGE_MAX_AGE_SECONDS) -> bool:
+    if not message_timestamp:
+        return False
+    age_seconds = datetime.now(timezone.utc).timestamp() - float(message_timestamp)
+    return age_seconds > max_age_seconds
 
 
 @app.post("/test")

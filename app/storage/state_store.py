@@ -4,15 +4,18 @@ import os
 
 from app.storage.database import (
     delete_pending_clarification,
+    delete_pending_confirmation,
     get_pending_clarification,
+    get_pending_confirmation,
     mark_processed_message,
     release_processed_message,
     reserve_processed_message,
     set_pending_clarification,
+    set_pending_confirmation,
 )
 
 
-class PendingClarificationStore:
+class _JsonStateStore:
     def __init__(self, use_database: bool | None = None):
         self.use_database = bool(os.getenv("DATABASE_URL")) if use_database is None else use_database
         self.data: dict[str, dict] = {}
@@ -21,6 +24,8 @@ class PendingClarificationStore:
         if not self.use_database:
             self.data = {}
 
+
+class PendingClarificationStore(_JsonStateStore):
     def get(self, key: str) -> dict | None:
         if self.use_database:
             return get_pending_clarification(key)
@@ -35,6 +40,25 @@ class PendingClarificationStore:
     def delete(self, key: str):
         if self.use_database:
             delete_pending_clarification(key)
+            return
+        self.data.pop(key, None)
+
+
+class PendingConfirmationStore(_JsonStateStore):
+    def get(self, key: str) -> dict | None:
+        if self.use_database:
+            return get_pending_confirmation(key)
+        return self.data.get(key)
+
+    def set(self, key: str, value: dict):
+        if self.use_database:
+            set_pending_confirmation(key, value)
+            return
+        self.data[key] = value
+
+    def delete(self, key: str):
+        if self.use_database:
+            delete_pending_confirmation(key)
             return
         self.data.pop(key, None)
 
@@ -91,4 +115,5 @@ class ProcessedMessageStore:
 
 
 pending_store = PendingClarificationStore()
+pending_confirmation_store = PendingConfirmationStore()
 processed_store = ProcessedMessageStore()
