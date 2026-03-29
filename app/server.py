@@ -1,5 +1,6 @@
 import hmac
 import json
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import PlainTextResponse
@@ -18,11 +19,9 @@ from app.services.message_processor import process_business_message
 from app.storage.state_store import pending_store, processed_store
 from app.services.whatsapp_utils import is_safe_url, send_whatsapp_message, verify_webhook_signature
 
-app = FastAPI(title=APP_TITLE)
 
-
-@app.on_event("startup")
-def startup():
+@asynccontextmanager
+async def lifespan(_: FastAPI):
     pending_store.load()
     processed_store.load()
     try:
@@ -30,6 +29,10 @@ def startup():
         logger.info("Database initialized")
     except Exception as exc:
         logger.warning("Could not initialize database: %s", exc)
+    yield
+
+
+app = FastAPI(title=APP_TITLE, lifespan=lifespan)
 
 
 @app.get("/webhook")
