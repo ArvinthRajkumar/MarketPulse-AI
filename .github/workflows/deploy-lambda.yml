@@ -9,6 +9,10 @@ on:
 jobs:
   test-and-deploy:
     runs-on: ubuntu-latest
+    env:
+      GROQ_API_KEY: test-key
+      DATABASE_URL: postgresql://test:test@localhost:5432/test
+      VERIFY_TOKEN: marketpulse123
 
     steps:
       - name: Checkout repository
