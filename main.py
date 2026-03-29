@@ -92,6 +92,7 @@ pending_clarifications: dict[str, dict] = {}
 PROCESSED_MESSAGES_FILE = os.path.join(os.path.dirname(__file__), "processed_message_ids.json")
 processed_message_ids: list[str] = []
 processed_message_id_set: set[str] = set()
+inflight_message_ids: set[str] = set()
 MAX_PROCESSED_MESSAGE_IDS = 2000
 
 
@@ -368,18 +369,35 @@ def _save_processed_message_ids():
 
 
 def has_processed_message(message_id: str | None) -> bool:
-    return bool(message_id) and message_id in processed_message_id_set
+    return bool(message_id) and (
+        message_id in processed_message_id_set or message_id in inflight_message_ids
+    )
+
+
+def reserve_message_processing(message_id: str | None) -> bool:
+    if not message_id:
+        return True
+    if message_id in processed_message_id_set or message_id in inflight_message_ids:
+        return False
+    inflight_message_ids.add(message_id)
+    return True
 
 
 def mark_message_processed(message_id: str | None):
     if not message_id or message_id in processed_message_id_set:
         return
+    inflight_message_ids.discard(message_id)
     processed_message_ids.append(message_id)
     if len(processed_message_ids) > MAX_PROCESSED_MESSAGE_IDS:
         del processed_message_ids[:-MAX_PROCESSED_MESSAGE_IDS]
     processed_message_id_set.clear()
     processed_message_id_set.update(processed_message_ids)
     _save_processed_message_ids()
+
+
+def release_message_reservation(message_id: str | None):
+    if message_id:
+        inflight_message_ids.discard(message_id)
 
 
 SYSTEM_PROMPT = (
@@ -473,58 +491,64 @@ async def receive_message(request: Request):
     from_number = message["from"]
     logger.info("Received msg_type=%s from %s message_id=%s", msg_type, from_number, message_id)
 
-    if has_processed_message(message_id):
+    if not reserve_message_processing(message_id):
         logger.info("Skipping duplicate WhatsApp delivery for message_id=%s", message_id)
         return {"status": "ok", "deduplicated": True}
+    try:
+        if msg_type == "text":
+            text = sanitize_input(message["text"]["body"])
+            logger.info("Text from %s (%d chars)", from_number, len(text))
+            result = process_business_message(text, from_number)
 
-    if msg_type == "text":
-        text = sanitize_input(message["text"]["body"])
-        logger.info("Text from %s (%d chars)", from_number, len(text))
-        result = process_business_message(text, from_number)
+        elif msg_type == "audio":
+            media_id = message["audio"].get("id")
+            logger.info("Voice note from %s, media_id=%s", from_number, media_id)
+            audio_path = await download_whatsapp_audio(media_id)
 
-    elif msg_type == "audio":
-        media_id = message["audio"].get("id")
-        logger.info("Voice note from %s, media_id=%s", from_number, media_id)
-        audio_path = await download_whatsapp_audio(media_id)
+            if not audio_path:
+                reply = AUDIO_FALLBACK.get("tamil")
+                try:
+                    await send_whatsapp_message(from_number, reply)
+                except Exception as e:
+                    logger.error("WhatsApp send error: %s", e)
+                mark_message_processed(message_id)
+                return {"status": "ok"}
 
-        if not audio_path:
-            reply = AUDIO_FALLBACK.get("tamil")
             try:
-                await send_whatsapp_message(from_number, reply)
-            except Exception as e:
-                logger.error("WhatsApp send error: %s", e)
+                transcript = await transcribe_audio_sarvam(audio_path)
+            finally:
+                cleanup_audio(audio_path)
+
+            if not transcript:
+                reply = AUDIO_FALLBACK.get("tamil")
+                try:
+                    await send_whatsapp_message(from_number, reply)
+                except Exception as e:
+                    logger.error("WhatsApp send error: %s", e)
+                mark_message_processed(message_id)
+                return {"status": "ok"}
+
+            transcript = sanitize_input(transcript)
+            logger.info("Voice transcript from %s (%d chars)", from_number, len(transcript))
+            result = process_business_message(transcript, from_number, input_type="voice")
+
+        else:
+            mark_message_processed(message_id)
             return {"status": "ok"}
+
+        reply = result.get("clarification_question") if result.get("needs_clarification") else result.get("ai_reply")
 
         try:
-            transcript = await transcribe_audio_sarvam(audio_path)
-        finally:
-            cleanup_audio(audio_path)
-
-        if not transcript:
-            reply = AUDIO_FALLBACK.get("tamil")
-            try:
-                await send_whatsapp_message(from_number, reply)
-            except Exception as e:
-                logger.error("WhatsApp send error: %s", e)
+            await send_whatsapp_message(from_number, reply)
+        except Exception as e:
+            logger.error("WhatsApp send error: %s", e)
             return {"status": "ok"}
 
-        transcript = sanitize_input(transcript)
-        logger.info("Voice transcript from %s (%d chars)", from_number, len(transcript))
-        result = process_business_message(transcript, from_number, input_type="voice")
-
-    else:
+        mark_message_processed(message_id)
         return {"status": "ok"}
-
-    reply = result.get("clarification_question") if result.get("needs_clarification") else result.get("ai_reply")
-
-    try:
-        await send_whatsapp_message(from_number, reply)
-    except Exception as e:
-        logger.error("WhatsApp send error: %s", e)
-        return {"status": "ok"}
-
-    mark_message_processed(message_id)
-    return {"status": "ok"}
+    finally:
+        if message_id in inflight_message_ids and message_id not in processed_message_id_set:
+            release_message_reservation(message_id)
 
 
 async def send_whatsapp_message(to: str, text: str):
@@ -885,6 +909,12 @@ def group_inventory_items(items: list[dict]) -> dict[str, list[dict]]:
     return grouped
 
 
+def resolve_inventory_display_name(item_id: str, language: str) -> str:
+    normalized = normalize_item(item_id or "")
+    canonical_id = normalized if isinstance(normalized, str) else item_id
+    return get_display_name(canonical_id, language)
+
+
 def format_inventory_response(items: list[dict], language: str) -> str:
     """Build a clean inventory summary for WhatsApp replies."""
     if not items:
@@ -927,7 +957,7 @@ def format_inventory_response(items: list[dict], language: str) -> str:
         lines.append("")
         lines.append(f"{inventory_status_emoji(status)} {title} ({len(bucket)})")
         for item in bucket:
-            name = get_display_name(item["item_normalised"], language)
+            name = resolve_inventory_display_name(item["item_normalised"], language)
             qty = _format_qty(item.get("estimated_qty"), item.get("qty_unit"))
             lines.append(f"- {name}: {qty}")
 
