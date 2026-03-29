@@ -91,6 +91,7 @@ PENDING_FILE = os.path.join(os.path.dirname(__file__), "pending_clarifications.j
 pending_clarifications: dict[str, dict] = {}
 PROCESSED_MESSAGES_FILE = os.path.join(os.path.dirname(__file__), "processed_message_ids.json")
 processed_message_ids: list[str] = []
+processed_message_id_set: set[str] = set()
 MAX_PROCESSED_MESSAGE_IDS = 2000
 
 
@@ -127,6 +128,7 @@ def detect_message_language(text: str) -> str:
         "anna", "andi", "ayindi", "vachindi", "ledu", "undi", "undhi",
         "ayyindi", "chesanu", "cheppandi", "kavali", "ivvandi",
         "biyyam", "nune", "ulli", "mammidi", "pettanu", "aindi",
+        "enti", "emi", "entha",
     }
 
     tamil_score = sum(1 for word in tamil_markers if word in lowered)
@@ -347,7 +349,7 @@ def _save_pending():
 
 def _load_processed_message_ids():
     """Load recently processed WhatsApp message ids from disk."""
-    global processed_message_ids
+    global processed_message_ids, processed_message_id_set
     try:
         with open(PROCESSED_MESSAGES_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
@@ -357,6 +359,7 @@ def _load_processed_message_ids():
             processed_message_ids = []
     except (FileNotFoundError, json.JSONDecodeError):
         processed_message_ids = []
+    processed_message_id_set = set(processed_message_ids)
 
 
 def _save_processed_message_ids():
@@ -365,15 +368,17 @@ def _save_processed_message_ids():
 
 
 def has_processed_message(message_id: str | None) -> bool:
-    return bool(message_id) and message_id in processed_message_ids
+    return bool(message_id) and message_id in processed_message_id_set
 
 
 def mark_message_processed(message_id: str | None):
-    if not message_id or message_id in processed_message_ids:
+    if not message_id or message_id in processed_message_id_set:
         return
     processed_message_ids.append(message_id)
     if len(processed_message_ids) > MAX_PROCESSED_MESSAGE_IDS:
         del processed_message_ids[:-MAX_PROCESSED_MESSAGE_IDS]
+    processed_message_id_set.clear()
+    processed_message_id_set.update(processed_message_ids)
     _save_processed_message_ids()
 
 
@@ -851,11 +856,95 @@ def format_udhaar_response(records: list[dict], language: str) -> str:
     return "\n".join(lines)
 
 
+def inventory_status_emoji(status: str) -> str:
+    if status == "stockout":
+        return "🔴"
+    if status == "low_stock":
+        return "🟡"
+    return "🟢"
+
+
+def inventory_updated_label(last, language: str) -> str:
+    if not last:
+        return ""
+
+    ts = last.strftime("%d %b %I:%M %p") if hasattr(last, "strftime") else str(last)
+    labels = {
+        "tamil": f"Last update: {ts}",
+        "hindi": f"Last update: {ts}",
+        "telugu": f"Last update: {ts}",
+        "english": f"Last updated: {ts}",
+    }
+    return labels.get(language, labels["english"])
+
+
+def group_inventory_items(items: list[dict]) -> dict[str, list[dict]]:
+    grouped = {"stockout": [], "low_stock": [], "in_stock": [], "unknown": []}
+    for item in items:
+        grouped.setdefault(item.get("status", "unknown"), []).append(item)
+    return grouped
+
+
+def format_inventory_response(items: list[dict], language: str) -> str:
+    """Build a clean inventory summary for WhatsApp replies."""
+    if not items:
+        empty = {
+            "tamil": "Anna, stock records onnum illa. Inniku enna vanginalum sollunga, save panniduven! ✓",
+            "hindi": "Bhai, abhi stock mein kuch nahi hai. Aaj kya laye wo batao, save kar dunga! ✓",
+            "telugu": "Anna, stock records emi levu. Ee roju emi konnaro cheppandi, save chestanu! ✓",
+            "english": "No stock records yet. Tell me what you bought today and I'll start tracking! ✓",
+        }
+        return empty.get(language, empty["english"])
+
+    headers = {
+        "tamil": "Anna, un inventory summary:",
+        "hindi": "Bhai, tera inventory summary:",
+        "telugu": "Anna, mee inventory summary:",
+        "english": "Inventory summary:",
+    }
+    section_titles = {
+        "stockout": {"tamil": "Out of stock", "hindi": "Out of stock", "telugu": "Out of stock", "english": "Out of stock"},
+        "low_stock": {"tamil": "Low stock", "hindi": "Low stock", "telugu": "Low stock", "english": "Low stock"},
+        "in_stock": {"tamil": "In stock", "hindi": "In stock", "telugu": "In stock", "english": "In stock"},
+        "unknown": {"tamil": "Unclear quantity", "hindi": "Unclear quantity", "telugu": "Unclear quantity", "english": "Unclear quantity"},
+    }
+    total_labels = {
+        "tamil": f"Total items: {len(items)}",
+        "hindi": f"Total items: {len(items)}",
+        "telugu": f"Total items: {len(items)}",
+        "english": f"Total items: {len(items)}",
+    }
+
+    grouped = group_inventory_items(items)
+    lines = [headers.get(language, headers["english"])]
+
+    for status in ("stockout", "low_stock", "in_stock", "unknown"):
+        bucket = grouped.get(status) or []
+        if not bucket:
+            continue
+
+        title = section_titles[status].get(language, section_titles[status]["english"])
+        lines.append("")
+        lines.append(f"{inventory_status_emoji(status)} {title} ({len(bucket)})")
+        for item in bucket:
+            name = get_display_name(item["item_normalised"], language)
+            qty = _format_qty(item.get("estimated_qty"), item.get("qty_unit"))
+            lines.append(f"- {name}: {qty}")
+
+    lines.append("")
+    lines.append(total_labels.get(language, total_labels["english"]))
+    updated = inventory_updated_label(items[0].get("last_updated"), language)
+    if updated:
+        lines.append(updated)
+
+    return "\n".join(lines)
+
+
 def handle_query(event_type: str, from_number: str, text: str, language: str, input_type: str = "text") -> dict:
     """Handle stock_query and udhaar_query intents by querying the database."""
     if event_type == "stock_query":
         items = query_inventory(from_number)
-        reply = format_stock_response(items, language)
+        reply = format_inventory_response(items, language)
     else:
         records = query_udhaar(from_number)
         reply = format_udhaar_response(records, language)
