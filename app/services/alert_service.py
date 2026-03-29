@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from app.catalog.item_normalizer import get_display_name
 from app.core.config import logger
@@ -13,7 +13,7 @@ from app.services.formatters import (
     build_working_capital_offer_text,
     build_working_capital_waitlist_reply,
 )
-from app.services.whatsapp_utils import send_whatsapp_buttons, send_whatsapp_message
+from app.services.whatsapp_utils import send_whatsapp_buttons
 from app.storage.database import (
     log_loan_consent_click,
     mark_low_stock_alert_sent,
@@ -72,7 +72,6 @@ async def handle_loan_offer_button(from_number: str, button_id: str) -> dict[str
     language = query_store_last_language(from_number) or "english"
     item_name = get_display_name(item_id, language)
     reply = build_loan_offer_button_reply(action=action, item_name=item_name, language=language)
-    await send_whatsapp_message(from_number, reply)
     return {"language": language, "ai_reply": reply}
 
 
@@ -88,5 +87,4 @@ async def handle_working_capital_button(from_number: str, button_id: str) -> dic
         )
     else:
         reply = build_working_capital_not_now_reply(language)
-    await send_whatsapp_message(from_number, reply)
     return {"language": language, "ai_reply": reply}
