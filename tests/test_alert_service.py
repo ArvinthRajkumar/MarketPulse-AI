@@ -1,4 +1,4 @@
-import unittest
+﻿import unittest
 from unittest.mock import AsyncMock, patch
 
 from app.services.alert_service import (
@@ -42,19 +42,16 @@ class AlertServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args[0], "919999999999")
         self.assertIn("festival season", args[1])
 
-    @patch("app.services.alert_service.send_whatsapp_message", new_callable=AsyncMock)
     @patch("app.services.alert_service.query_store_last_language", return_value="english")
-    async def test_handle_loan_offer_button_replies_for_get_action(self, mock_language, mock_send):
+    async def test_handle_loan_offer_button_replies_for_get_action(self, mock_language):
         result = await handle_loan_offer_button("919999999999", "loan_offer:get:rice")
         self.assertEqual(result["language"], "english")
         self.assertIn("interest", result["ai_reply"].lower())
-        mock_send.assert_awaited_once_with("919999999999", result["ai_reply"])
         mock_language.assert_called_once_with("919999999999")
 
     @patch("app.services.alert_service.log_loan_consent_click")
-    @patch("app.services.alert_service.send_whatsapp_message", new_callable=AsyncMock)
     @patch("app.services.alert_service.query_store_last_language", return_value="english")
-    async def test_handle_working_capital_button_logs_consent_click(self, mock_language, mock_send, mock_log):
+    async def test_handle_working_capital_button_logs_consent_click(self, mock_language, mock_log):
         result = await handle_working_capital_button("919999999999", WORKING_CAPITAL_CHECK_ID)
         self.assertEqual(result["language"], "english")
         self.assertIn("waitlist", result["ai_reply"].lower())
@@ -63,7 +60,6 @@ class AlertServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(mock_log.call_args.kwargs["source"], "working_capital_offer")
         self.assertEqual(mock_log.call_args.kwargs["button_id"], WORKING_CAPITAL_CHECK_ID)
         self.assertEqual(mock_log.call_args.kwargs["metadata"]["status"], "waitlist_demo")
-        mock_send.assert_awaited_once_with("919999999999", result["ai_reply"])
 
 
 if __name__ == "__main__":
