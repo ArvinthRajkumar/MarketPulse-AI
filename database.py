@@ -1,0 +1,577 @@
+import os
+from typing import Any
+
+import psycopg
+from dotenv import load_dotenv
+from psycopg.rows import dict_row
+
+load_dotenv()
+
+
+EVENT_TYPES = {
+    "stockout",
+    "restock",
+    "sale",
+    "udhaar_given",
+    "udhaar_collected",
+    "low_stock",
+    "price_change",
+    "traffic_signal",
+    "supplier_info",
+    "stock_query",
+    "udhaar_query",
+    "unknown",
+}
+
+INVENTORY_STATUSES = {"in_stock", "low_stock", "stockout", "unknown"}
+
+
+def get_connection():
+    return psycopg.connect(os.getenv("DATABASE_URL"), connect_timeout=5, row_factory=dict_row)
+
+
+def init_db():
+    """Create the event-sourcing tables and preserve the legacy events table."""
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto;")
+
+            if _legacy_events_table_present(cur):
+                cur.execute("ALTER TABLE events RENAME TO events_legacy;")
+
+            _create_events_table(cur)
+            _create_inventory_state_table(cur)
+            _create_udhaar_table(cur)
+            _create_indexes(cur)
+
+            if _table_exists(cur, "events_legacy"):
+                cur.execute("SELECT COUNT(*) AS count FROM events")
+                if cur.fetchone()["count"] == 0:
+                    _migrate_legacy_events(cur)
+
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def save_event(
+    *,
+    store_id: str,
+    input_type: str = "text",
+    raw_content: str,
+    original_file: str | None = None,
+    language: str | None = None,
+    event_type: str = "unknown",
+    confidence: float | None = None,
+    needs_clarification: bool = False,
+    extracted_data: dict[str, Any] | None = None,
+    processed: bool = False,
+    processing_error: str | None = None,
+    process_now: bool = False,
+) -> str:
+    """Persist an immutable event row and optionally update projections."""
+    normalized_event_type = event_type if event_type in EVENT_TYPES else "unknown"
+
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO events (
+                    store_id,
+                    input_type,
+                    raw_content,
+                    original_file,
+                    language,
+                    event_type,
+                    confidence,
+                    needs_clarification,
+                    extracted_data,
+                    processed,
+                    processing_error
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
+                RETURNING id, timestamp
+                """,
+                (
+                    store_id,
+                    input_type,
+                    raw_content,
+                    original_file,
+                    language,
+                    normalized_event_type,
+                    confidence,
+                    needs_clarification,
+                    _json_dumps(extracted_data),
+                    processed,
+                    processing_error,
+                ),
+            )
+            row = cur.fetchone()
+            event_id = str(row["id"])
+            event_timestamp = row["timestamp"]
+
+            if process_now and not processing_error:
+                apply_event_projections(
+                    cur=cur,
+                    event_id=event_id,
+                    store_id=store_id,
+                    event_type=normalized_event_type,
+                    extracted_data=extracted_data or {},
+                    event_timestamp=event_timestamp,
+                )
+                cur.execute(
+                    "UPDATE events SET processed = TRUE, processing_error = NULL WHERE id = %s",
+                    (event_id,),
+                )
+
+        conn.commit()
+        return event_id
+    finally:
+        conn.close()
+
+
+def apply_event_projections(
+    *,
+    cur,
+    event_id: str,
+    store_id: str,
+    event_type: str,
+    extracted_data: dict[str, Any],
+    event_timestamp,
+):
+    items = _extract_items(extracted_data)
+
+    if event_type in {"stockout", "low_stock", "restock", "sale", "price_change"}:
+        for item in items:
+            item_id = item.get("item_normalised")
+            if item_id:
+                _upsert_inventory_state(
+                    cur=cur,
+                    store_id=store_id,
+                    event_id=event_id,
+                    event_type=event_type,
+                    item=item,
+                    event_timestamp=event_timestamp,
+                )
+
+    if event_type in {"udhaar_given", "udhaar_collected"}:
+        _upsert_udhaar_state(
+            cur=cur,
+            store_id=store_id,
+            event_id=event_id,
+            event_type=event_type,
+            extracted_data=extracted_data,
+            event_timestamp=event_timestamp,
+        )
+
+
+def _legacy_events_table_present(cur) -> bool:
+    if not _table_exists(cur, "events"):
+        return False
+
+    cur.execute(
+        """
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'events'
+        """
+    )
+    columns = {row["column_name"] for row in cur.fetchall()}
+    return "raw_message" in columns and "raw_content" not in columns
+
+
+def _create_events_table(cur):
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS events (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            store_id TEXT NOT NULL,
+            timestamp TIMESTAMPTZ NOT NULL DEFAULT now(),
+            input_type VARCHAR(10) NOT NULL DEFAULT 'text',
+            raw_content TEXT NOT NULL,
+            original_file TEXT,
+            language VARCHAR(20),
+            event_type VARCHAR(20) NOT NULL DEFAULT 'unknown',
+            confidence DOUBLE PRECISION,
+            needs_clarification BOOLEAN NOT NULL DEFAULT FALSE,
+            extracted_data JSONB,
+            processed BOOLEAN NOT NULL DEFAULT FALSE,
+            processing_error TEXT,
+            CHECK (event_type IN (
+                'stockout',
+                'restock',
+                'sale',
+                'udhaar_given',
+                'udhaar_collected',
+                'low_stock',
+                'price_change',
+                'traffic_signal',
+                'supplier_info',
+                'stock_query',
+                'udhaar_query',
+                'unknown'
+            ))
+        )
+        """
+    )
+
+
+def _create_inventory_state_table(cur):
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS inventory_state (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            store_id TEXT NOT NULL,
+            item_normalised VARCHAR(100) NOT NULL,
+            status VARCHAR(20) NOT NULL DEFAULT 'unknown',
+            estimated_qty DOUBLE PRECISION,
+            qty_unit VARCHAR(20),
+            last_restock_date TIMESTAMPTZ,
+            last_restock_qty DOUBLE PRECISION,
+            last_stockout_date TIMESTAMPTZ,
+            last_sale_date TIMESTAMPTZ,
+            avg_daily_consumption DOUBLE PRECISION,
+            avg_restock_interval INTEGER,
+            estimated_days_remaining INTEGER,
+            last_purchase_price DOUBLE PRECISION,
+            avg_purchase_price DOUBLE PRECISION,
+            last_event_id UUID REFERENCES events(id),
+            last_updated TIMESTAMPTZ NOT NULL DEFAULT now(),
+            UNIQUE(store_id, item_normalised),
+            CHECK (status IN ('in_stock', 'low_stock', 'stockout', 'unknown'))
+        )
+        """
+    )
+
+
+def _create_udhaar_table(cur):
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS udhaar (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            store_id TEXT NOT NULL,
+            customer_name VARCHAR(100) NOT NULL,
+            balance DOUBLE PRECISION NOT NULL DEFAULT 0,
+            last_transaction_date TIMESTAMPTZ,
+            last_transaction_type VARCHAR(20),
+            last_transaction_amount DOUBLE PRECISION,
+            last_event_id UUID REFERENCES events(id),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            UNIQUE(store_id, customer_name),
+            CHECK (last_transaction_type IS NULL OR last_transaction_type IN ('given', 'collected'))
+        )
+        """
+    )
+
+
+def _create_indexes(cur):
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_events_store_time ON events (store_id, timestamp DESC)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_events_processed ON events (processed, timestamp DESC)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_events_event_type ON events (event_type)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_events_extracted_data ON events USING GIN (extracted_data)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_inventory_store_status ON inventory_state (store_id, status)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_udhaar_store_customer ON udhaar (store_id, customer_name)")
+
+
+def _migrate_legacy_events(cur):
+    cur.execute(
+        """
+        INSERT INTO events (
+            store_id,
+            timestamp,
+            input_type,
+            raw_content,
+            language,
+            event_type,
+            confidence,
+            needs_clarification,
+            extracted_data,
+            processed
+        )
+        SELECT
+            store_id,
+            timestamp,
+            'text',
+            raw_message,
+            NULL,
+            'unknown',
+            NULL,
+            FALSE,
+            CASE
+                WHEN ai_reply IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('legacy_ai_reply', ai_reply)
+            END,
+            COALESCE(processed, FALSE)
+        FROM events_legacy
+        """
+    )
+
+
+def _table_exists(cur, table_name: str) -> bool:
+    cur.execute(
+        """
+        SELECT EXISTS (
+            SELECT 1
+            FROM information_schema.tables
+            WHERE table_schema = 'public' AND table_name = %s
+        ) AS exists
+        """,
+        (table_name,),
+    )
+    return bool(cur.fetchone()["exists"])
+
+
+def _extract_items(extracted_data: dict[str, Any]) -> list[dict[str, Any]]:
+    items = extracted_data.get("items")
+    if isinstance(items, list) and items:
+        normalized_items = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            item_id = (
+                item.get("canonical_id")
+                or item.get("item_normalised")
+                or item.get("item_normalized")
+                or item.get("item")
+            )
+            normalized_items.append(
+                {
+                    "item_normalised": item_id,
+                    "quantity": item.get("quantity", item.get("qty")),
+                    "unit": item.get("unit"),
+                    "price": item.get("price"),
+                }
+            )
+        return normalized_items
+
+    item_id = (
+        extracted_data.get("item_normalised")
+        or extracted_data.get("item_normalized")
+        or extracted_data.get("canonical_id")
+    )
+    if item_id:
+        return [
+            {
+                "item_normalised": item_id,
+                "quantity": extracted_data.get("quantity", extracted_data.get("qty")),
+                "unit": extracted_data.get("unit"),
+                "price": extracted_data.get("price"),
+            }
+        ]
+    return []
+
+
+def _upsert_inventory_state(*, cur, store_id: str, event_id: str, event_type: str, item: dict[str, Any], event_timestamp):
+    item_id = item["item_normalised"]
+    quantity = _to_float(item.get("quantity"))
+    unit = item.get("unit")
+    price = _to_float(item.get("price"))
+
+    status = "unknown"
+    estimated_qty = None
+    last_restock_date = None
+    last_restock_qty = None
+    last_stockout_date = None
+    last_sale_date = None
+    estimated_days_remaining = None
+
+    if event_type == "stockout":
+        status = "stockout"
+        estimated_qty = 0.0
+        last_stockout_date = event_timestamp
+        estimated_days_remaining = 0
+    elif event_type == "low_stock":
+        status = "low_stock"
+        estimated_qty = quantity
+    elif event_type == "restock":
+        status = "in_stock"
+        estimated_qty = quantity
+        last_restock_date = event_timestamp
+        last_restock_qty = quantity
+    elif event_type == "sale":
+        status = "in_stock"
+        last_sale_date = event_timestamp
+    elif event_type == "price_change":
+        status = "unknown"
+
+    cur.execute(
+        """
+        INSERT INTO inventory_state (
+            store_id,
+            item_normalised,
+            status,
+            estimated_qty,
+            qty_unit,
+            last_restock_date,
+            last_restock_qty,
+            last_stockout_date,
+            last_sale_date,
+            estimated_days_remaining,
+            last_purchase_price,
+            avg_purchase_price,
+            last_event_id,
+            last_updated
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (store_id, item_normalised) DO UPDATE SET
+            status = EXCLUDED.status,
+            estimated_qty = COALESCE(EXCLUDED.estimated_qty, inventory_state.estimated_qty),
+            qty_unit = COALESCE(EXCLUDED.qty_unit, inventory_state.qty_unit),
+            last_restock_date = COALESCE(EXCLUDED.last_restock_date, inventory_state.last_restock_date),
+            last_restock_qty = COALESCE(EXCLUDED.last_restock_qty, inventory_state.last_restock_qty),
+            last_stockout_date = COALESCE(EXCLUDED.last_stockout_date, inventory_state.last_stockout_date),
+            last_sale_date = COALESCE(EXCLUDED.last_sale_date, inventory_state.last_sale_date),
+            estimated_days_remaining = COALESCE(EXCLUDED.estimated_days_remaining, inventory_state.estimated_days_remaining),
+            last_purchase_price = COALESCE(EXCLUDED.last_purchase_price, inventory_state.last_purchase_price),
+            avg_purchase_price = COALESCE(EXCLUDED.avg_purchase_price, inventory_state.avg_purchase_price),
+            last_event_id = EXCLUDED.last_event_id,
+            last_updated = EXCLUDED.last_updated
+        """,
+        (
+            store_id,
+            item_id,
+            status,
+            estimated_qty,
+            unit,
+            last_restock_date,
+            last_restock_qty,
+            last_stockout_date,
+            last_sale_date,
+            estimated_days_remaining,
+            price,
+            price,
+            event_id,
+            event_timestamp,
+        ),
+    )
+
+    if event_type == "sale" and quantity is not None:
+        cur.execute(
+            """
+            UPDATE inventory_state
+            SET estimated_qty = CASE
+                    WHEN estimated_qty IS NULL THEN NULL
+                    ELSE GREATEST(estimated_qty - %s, 0)
+                END
+            WHERE store_id = %s AND item_normalised = %s
+            """,
+            (quantity, store_id, item_id),
+        )
+
+
+def _upsert_udhaar_state(*, cur, store_id: str, event_id: str, event_type: str, extracted_data: dict[str, Any], event_timestamp):
+    customer_name = (extracted_data.get("party_name") or extracted_data.get("customer_name") or "").strip()
+    amount = _to_float(extracted_data.get("total_amount"))
+
+    if not customer_name or amount is None:
+        return
+
+    transaction_type = "given" if event_type == "udhaar_given" else "collected"
+    delta = amount if transaction_type == "given" else -amount
+
+    cur.execute(
+        """
+        INSERT INTO udhaar (
+            store_id,
+            customer_name,
+            balance,
+            last_transaction_date,
+            last_transaction_type,
+            last_transaction_amount,
+            last_event_id,
+            updated_at
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (store_id, customer_name) DO UPDATE SET
+            balance = udhaar.balance + EXCLUDED.balance,
+            last_transaction_date = EXCLUDED.last_transaction_date,
+            last_transaction_type = EXCLUDED.last_transaction_type,
+            last_transaction_amount = EXCLUDED.last_transaction_amount,
+            last_event_id = EXCLUDED.last_event_id,
+            updated_at = EXCLUDED.updated_at
+        """,
+        (
+            store_id,
+            customer_name,
+            delta,
+            event_timestamp,
+            transaction_type,
+            amount,
+            event_id,
+            event_timestamp,
+        ),
+    )
+
+
+def _to_float(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def query_inventory(store_id: str) -> list[dict[str, Any]]:
+    """Return all inventory items for a store, sorted by status priority."""
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    item_normalised,
+                    status,
+                    estimated_qty,
+                    qty_unit,
+                    last_restock_date,
+                    last_updated
+                FROM inventory_state
+                WHERE store_id = %s
+                ORDER BY
+                    CASE status
+                        WHEN 'stockout' THEN 1
+                        WHEN 'low_stock' THEN 2
+                        WHEN 'in_stock' THEN 3
+                        ELSE 4
+                    END,
+                    last_updated DESC
+                """,
+                (store_id,),
+            )
+            return cur.fetchall()
+    finally:
+        conn.close()
+
+
+def query_udhaar(store_id: str) -> list[dict[str, Any]]:
+    """Return all udhaar (credit) records for a store with non-zero balance."""
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    customer_name,
+                    balance,
+                    last_transaction_date,
+                    last_transaction_type,
+                    last_transaction_amount
+                FROM udhaar
+                WHERE store_id = %s AND balance != 0
+                ORDER BY balance DESC
+                """,
+                (store_id,),
+            )
+            return cur.fetchall()
+    finally:
+        conn.close()
+
+
+def _json_dumps(value: dict[str, Any] | None) -> str:
+    import json
+
+    return json.dumps(value or {}, ensure_ascii=False)
