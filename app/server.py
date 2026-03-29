@@ -1,0 +1,152 @@
+import hmac
+import json
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import PlainTextResponse
+
+from app.services.audio_utils import (
+    AUDIO_FALLBACK,
+    cleanup_audio,
+    download_audio_from_url,
+    download_whatsapp_audio,
+    transcribe_audio_sarvam,
+)
+from app.core.config import APP_TITLE, TEST_API_KEY, VERIFY_TOKEN, logger
+from app.storage.database import init_db
+from app.utils.input_utils import sanitize_input
+from app.services.message_processor import process_business_message
+from app.storage.state_store import pending_store, processed_store
+from app.services.whatsapp_utils import is_safe_url, send_whatsapp_message, verify_webhook_signature
+
+app = FastAPI(title=APP_TITLE)
+
+
+@app.on_event("startup")
+def startup():
+    pending_store.load()
+    processed_store.load()
+    try:
+        init_db()
+        logger.info("Database initialized")
+    except Exception as exc:
+        logger.warning("Could not initialize database: %s", exc)
+
+
+@app.get("/webhook")
+def verify_webhook(request: Request):
+    params = request.query_params
+    if params.get("hub.mode") == "subscribe" and params.get("hub.verify_token") == VERIFY_TOKEN:
+        logger.info("Webhook verified")
+        return PlainTextResponse(params.get("hub.challenge"))
+    raise HTTPException(status_code=403, detail="Verification failed")
+
+
+@app.post("/webhook")
+async def receive_message(request: Request):
+    raw_body = await request.body()
+    signature = request.headers.get("X-Hub-Signature-256", "")
+    if not verify_webhook_signature(raw_body, signature):
+        logger.warning("Webhook signature verification failed")
+        raise HTTPException(status_code=403, detail="Invalid signature")
+
+    try:
+        body = json.loads(raw_body)
+        message = body["entry"][0]["changes"][0]["value"]["messages"][0]
+    except Exception:
+        return {"status": "ok"}
+
+    msg_type = message.get("type")
+    message_id = message.get("id")
+    from_number = message["from"]
+    logger.info("Received msg_type=%s from %s message_id=%s", msg_type, from_number, message_id)
+
+    if not processed_store.reserve(message_id):
+        logger.info("Skipping duplicate WhatsApp delivery for message_id=%s", message_id)
+        return {"status": "ok", "deduplicated": True}
+
+    try:
+        if msg_type == "text":
+            text = sanitize_input(message["text"]["body"])
+            logger.info("Text from %s (%d chars)", from_number, len(text))
+            result = process_business_message(text, from_number)
+        elif msg_type == "audio":
+            media_id = message["audio"].get("id")
+            logger.info("Voice note from %s, media_id=%s", from_number, media_id)
+            audio_path = await download_whatsapp_audio(media_id)
+            if not audio_path:
+                await _send_best_effort(from_number, AUDIO_FALLBACK["tamil"])
+                processed_store.mark_processed(message_id)
+                return {"status": "ok"}
+
+            try:
+                transcript = await transcribe_audio_sarvam(audio_path)
+            finally:
+                cleanup_audio(audio_path)
+
+            if not transcript:
+                await _send_best_effort(from_number, AUDIO_FALLBACK["tamil"])
+                processed_store.mark_processed(message_id)
+                return {"status": "ok"}
+
+            transcript = sanitize_input(transcript)
+            logger.info("Voice transcript from %s (%d chars)", from_number, len(transcript))
+            result = process_business_message(transcript, from_number, input_type="voice")
+        else:
+            processed_store.mark_processed(message_id)
+            return {"status": "ok"}
+
+        reply = result.get("clarification_question") if result.get("needs_clarification") else result.get("ai_reply")
+        await _send_best_effort(from_number, reply)
+        processed_store.mark_processed(message_id)
+        return {"status": "ok"}
+    finally:
+        if message_id in processed_store.inflight and message_id not in processed_store.id_set:
+            processed_store.release(message_id)
+
+
+async def _send_best_effort(to: str, text: str):
+    try:
+        await send_whatsapp_message(to, text)
+    except Exception as exc:
+        logger.error("WhatsApp send error: %s", exc)
+
+
+@app.post("/test")
+async def test_message(request: Request):
+    if TEST_API_KEY:
+        provided_key = request.headers.get("X-API-Key", "")
+        if not hmac.compare_digest(provided_key, TEST_API_KEY):
+            raise HTTPException(status_code=403, detail="Invalid API key")
+
+    body = await request.json()
+    text = body.get("message", "")
+    audio_url = body.get("audio_url", "")
+    from_number = body.get("from_number", "unknown")
+
+    if audio_url:
+        if not is_safe_url(audio_url):
+            raise HTTPException(status_code=400, detail="Invalid audio URL")
+        logger.info("Test audio from %s", from_number)
+        audio_path = await download_audio_from_url(audio_url)
+        if not audio_path:
+            raise HTTPException(status_code=400, detail="Could not download audio from URL")
+        try:
+            transcript = await transcribe_audio_sarvam(audio_path)
+        finally:
+            cleanup_audio(audio_path)
+        if not transcript:
+            raise HTTPException(status_code=422, detail="Could not transcribe audio. Send text instead.")
+        transcript = sanitize_input(transcript)
+        result = process_business_message(transcript, from_number, input_type="voice")
+        result["transcript"] = transcript
+        return result
+
+    if not text:
+        raise HTTPException(status_code=400, detail="message or audio_url field is required")
+
+    return process_business_message(sanitize_input(text), from_number)
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "message": "MarketPulse running"}
