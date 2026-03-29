@@ -22,4 +22,5 @@ SARVAM_API_KEY = os.getenv("SARVAM_API_KEY")
 WHATSAPP_APP_SECRET = os.getenv("WHATSAPP_APP_SECRET", "")
 TEST_API_KEY = os.getenv("TEST_API_KEY", "")
 
-groq_client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+_groq_api_key = os.getenv("GROQ_API_KEY")
+groq_client = Groq(api_key=_groq_api_key) if _groq_api_key else None
