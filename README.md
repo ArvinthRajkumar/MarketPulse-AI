@@ -1,13 +1,13 @@
 # MarketPulse AI
 
-WhatsApp-native AI business partner for small Indian Kirana store owners.
+WhatsApp-native AI business partner for small Indian kirana store owners.
 
 ## Setup
 
 ### 1. Prerequisites
 
 - Python 3.10+
-- PostgreSQL running locally or remotely
+- PostgreSQL or Supabase Postgres
 - Meta WhatsApp Cloud API account with webhook configured
 - Groq API key
 
@@ -21,23 +21,16 @@ pip install -r requirements.txt
 
 Copy `.env.example` or edit `.env` with your credentials:
 
-```
+```env
 GROQ_API_KEY=your_groq_api_key
 WHATSAPP_TOKEN=your_whatsapp_token
 WHATSAPP_PHONE_NUMBER_ID=your_phone_number_id
 VERIFY_TOKEN=marketpulse123
-DATABASE_URL=postgresql://user:password@localhost:5432/marketpulse
+DATABASE_URL=postgresql://user:password@host:5432/marketpulse
+TEST_API_KEY=
 ```
 
-### 4. Create the database
-
-```bash
-createdb marketpulse
-```
-
-The `events` table is created automatically on startup.
-
-### 5. Run the server
+### 4. Run locally
 
 ```bash
 uvicorn main:app --host 0.0.0.0 --port 8000
@@ -49,24 +42,67 @@ For development with auto-reload:
 uvicorn main:app --reload --port 8000
 ```
 
-### 6. Expose to WhatsApp (development)
-
-Use ngrok to expose your local server:
+### 5. Expose to WhatsApp during development
 
 ```bash
 ngrok http 8000
 ```
 
 Set the webhook URL in Meta Developer Console to:
-```
+
+```text
 https://your-ngrok-url/webhook
 ```
 
+## AWS Lambda + API Gateway
+
+This project is now Lambda-ready.
+
+### What changed
+
+- FastAPI is exposed to Lambda through `Mangum` in [lambda_handler.py](/d:/Projects/MarketPulse/MarketPulse%20AI/lambda_handler.py)
+- webhook deduplication and pending clarifications now use Postgres instead of local JSON files
+- [template.yaml](/d:/Projects/MarketPulse/MarketPulse%20AI/template.yaml) provides an AWS SAM deployment template for Lambda + HTTP API Gateway
+
+### Deploy with AWS SAM
+
+Build:
+
+```bash
+sam build
+```
+
+Deploy:
+
+```bash
+sam deploy --guided
+```
+
+Use these values when prompted:
+
+- Handler: `lambda_handler.handler`
+- Runtime: `python3.12`
+- Timeout: `29`
+- Memory: `1024`
+
+Set these environment variables in Lambda:
+
+- `GROQ_API_KEY`
+- `WHATSAPP_TOKEN`
+- `WHATSAPP_PHONE_NUMBER_ID`
+- `VERIFY_TOKEN`
+- `DATABASE_URL`
+- `TEST_API_KEY` if you use `/test`
+
+### Important Lambda note
+
+Voice-note processing can take longer than plain text processing. API Gateway synchronous requests should stay under about 29 seconds, so if voice traffic grows, move transcription to an async flow later.
+
 ## API Endpoints
 
-| Method | Path       | Description                     |
-|--------|------------|---------------------------------|
-| GET    | `/webhook` | Meta webhook verification       |
-| POST   | `/webhook` | Receive WhatsApp messages       |
-| POST   | `/test`    | Local test endpoint             |
-| GET    | `/health`  | Health check                    |
+| Method | Path       | Description               |
+|--------|------------|---------------------------|
+| GET    | `/webhook` | Meta webhook verification |
+| POST   | `/webhook` | Receive WhatsApp messages |
+| POST   | `/test`    | Local test endpoint       |
+| GET    | `/health`  | Health check              |

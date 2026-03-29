@@ -16,13 +16,12 @@ from app.core.config import APP_TITLE, TEST_API_KEY, VERIFY_TOKEN, logger
 from app.storage.database import init_db
 from app.utils.input_utils import sanitize_input
 from app.services.message_processor import process_business_message
-from app.storage.state_store import pending_store, processed_store
+from app.storage.state_store import processed_store
 from app.services.whatsapp_utils import is_safe_url, send_whatsapp_message, verify_webhook_signature
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    pending_store.load()
     processed_store.load()
     try:
         init_db()
@@ -67,6 +66,7 @@ async def receive_message(request: Request):
         logger.info("Skipping duplicate WhatsApp delivery for message_id=%s", message_id)
         return {"status": "ok", "deduplicated": True}
 
+    processing_completed = False
     try:
         if msg_type == "text":
             text = sanitize_input(message["text"]["body"])
@@ -79,6 +79,7 @@ async def receive_message(request: Request):
             if not audio_path:
                 await _send_best_effort(from_number, AUDIO_FALLBACK["tamil"])
                 processed_store.mark_processed(message_id)
+                processing_completed = True
                 return {"status": "ok"}
 
             try:
@@ -89,6 +90,7 @@ async def receive_message(request: Request):
             if not transcript:
                 await _send_best_effort(from_number, AUDIO_FALLBACK["tamil"])
                 processed_store.mark_processed(message_id)
+                processing_completed = True
                 return {"status": "ok"}
 
             transcript = sanitize_input(transcript)
@@ -96,14 +98,16 @@ async def receive_message(request: Request):
             result = process_business_message(transcript, from_number, input_type="voice")
         else:
             processed_store.mark_processed(message_id)
+            processing_completed = True
             return {"status": "ok"}
 
         reply = result.get("clarification_question") if result.get("needs_clarification") else result.get("ai_reply")
         await _send_best_effort(from_number, reply)
         processed_store.mark_processed(message_id)
+        processing_completed = True
         return {"status": "ok"}
     finally:
-        if message_id in processed_store.inflight and message_id not in processed_store.id_set:
+        if not processing_completed:
             processed_store.release(message_id)
 
 

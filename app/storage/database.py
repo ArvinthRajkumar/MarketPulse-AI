@@ -1,3 +1,4 @@
+import json
 import os
 from typing import Any
 
@@ -43,6 +44,8 @@ def init_db():
             _create_events_table(cur)
             _create_inventory_state_table(cur)
             _create_udhaar_table(cur)
+            _create_pending_clarifications_table(cur)
+            _create_processed_messages_table(cur)
             _create_indexes(cur)
 
             if _table_exists(cur, "events_legacy"):
@@ -167,6 +170,99 @@ def apply_event_projections(
         )
 
 
+def reserve_processed_message(message_id: str) -> bool:
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO processed_messages (message_id, processed, reserved_at, processed_at)
+                VALUES (%s, FALSE, now(), NULL)
+                ON CONFLICT (message_id) DO NOTHING
+                RETURNING message_id
+                """,
+                (message_id,),
+            )
+            reserved = cur.fetchone() is not None
+        conn.commit()
+        return reserved
+    finally:
+        conn.close()
+
+
+def mark_processed_message(message_id: str):
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE processed_messages
+                SET processed = TRUE, processed_at = now()
+                WHERE message_id = %s
+                """,
+                (message_id,),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def release_processed_message(message_id: str):
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM processed_messages WHERE message_id = %s AND processed = FALSE",
+                (message_id,),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_pending_clarification(store_id: str) -> dict[str, Any] | None:
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT payload FROM pending_clarifications WHERE store_id = %s",
+                (store_id,),
+            )
+            row = cur.fetchone()
+            return row["payload"] if row else None
+    finally:
+        conn.close()
+
+
+def set_pending_clarification(store_id: str, payload: dict[str, Any]):
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO pending_clarifications (store_id, payload, updated_at)
+                VALUES (%s, %s::jsonb, now())
+                ON CONFLICT (store_id) DO UPDATE SET
+                    payload = EXCLUDED.payload,
+                    updated_at = EXCLUDED.updated_at
+                """,
+                (store_id, _json_dumps(payload)),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def delete_pending_clarification(store_id: str):
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM pending_clarifications WHERE store_id = %s", (store_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def _legacy_events_table_present(cur) -> bool:
     if not _table_exists(cur, "events"):
         return False
@@ -267,6 +363,31 @@ def _create_udhaar_table(cur):
     )
 
 
+def _create_pending_clarifications_table(cur):
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS pending_clarifications (
+            store_id TEXT PRIMARY KEY,
+            payload JSONB NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+        """
+    )
+
+
+def _create_processed_messages_table(cur):
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS processed_messages (
+            message_id TEXT PRIMARY KEY,
+            processed BOOLEAN NOT NULL DEFAULT FALSE,
+            reserved_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            processed_at TIMESTAMPTZ
+        )
+        """
+    )
+
+
 def _create_indexes(cur):
     cur.execute("CREATE INDEX IF NOT EXISTS idx_events_store_time ON events (store_id, timestamp DESC)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_events_processed ON events (processed, timestamp DESC)")
@@ -274,6 +395,8 @@ def _create_indexes(cur):
     cur.execute("CREATE INDEX IF NOT EXISTS idx_events_extracted_data ON events USING GIN (extracted_data)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_inventory_store_status ON inventory_state (store_id, status)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_udhaar_store_customer ON udhaar (store_id, customer_name)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_pending_clarifications_updated_at ON pending_clarifications (updated_at DESC)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_processed_messages_processed_reserved ON processed_messages (processed, reserved_at DESC)")
 
 
 def _migrate_legacy_events(cur):
@@ -572,6 +695,4 @@ def query_udhaar(store_id: str) -> list[dict[str, Any]]:
 
 
 def _json_dumps(value: dict[str, Any] | None) -> str:
-    import json
-
     return json.dumps(value or {}, ensure_ascii=False)
