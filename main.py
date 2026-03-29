@@ -89,6 +89,9 @@ AUDIO_FALLBACK = {
 # ── Pending clarifications: from_number → clarification context ──
 PENDING_FILE = os.path.join(os.path.dirname(__file__), "pending_clarifications.json")
 pending_clarifications: dict[str, dict] = {}
+PROCESSED_MESSAGES_FILE = os.path.join(os.path.dirname(__file__), "processed_message_ids.json")
+processed_message_ids: list[str] = []
+MAX_PROCESSED_MESSAGE_IDS = 2000
 
 
 def detect_message_language(text: str) -> str:
@@ -96,6 +99,10 @@ def detect_message_language(text: str) -> str:
     lowered = (text or "").strip().lower()
     if not lowered:
         return "english"
+
+    explicit_language = extract_requested_language(lowered)
+    if explicit_language:
+        return explicit_language
 
     # Unicode script detection
     if any("\u0b80" <= ch <= "\u0bff" for ch in lowered):
@@ -136,6 +143,53 @@ def detect_message_language(text: str) -> str:
     if tamil_score > hindi_score:
         return "tamil"
     return "english"
+
+
+def extract_requested_language(text: str) -> str | None:
+    """Honor only explicit reply-language requests."""
+    if not text:
+        return None
+
+    patterns = {
+        "english": (
+            "reply in english",
+            "answer in english",
+            "respond in english",
+            "english reply",
+            "english answer",
+            "say it in english",
+        ),
+        "tamil": (
+            "reply in tamil",
+            "answer in tamil",
+            "respond in tamil",
+            "tamil reply",
+            "tamil answer",
+            "say it in tamil",
+        ),
+        "hindi": (
+            "reply in hindi",
+            "answer in hindi",
+            "respond in hindi",
+            "hindi reply",
+            "hindi answer",
+            "say it in hindi",
+        ),
+        "telugu": (
+            "reply in telugu",
+            "answer in telugu",
+            "respond in telugu",
+            "telugu reply",
+            "telugu answer",
+            "say it in telugu",
+        ),
+    }
+
+    for language, hints in patterns.items():
+        if any(hint in text for hint in hints):
+            return language
+
+    return None
 
 
 def get_clarification_question(clarification: dict, language: str) -> str:
@@ -291,6 +345,38 @@ def _save_pending():
         json.dump(pending_clarifications, f, ensure_ascii=False, indent=2)
 
 
+def _load_processed_message_ids():
+    """Load recently processed WhatsApp message ids from disk."""
+    global processed_message_ids
+    try:
+        with open(PROCESSED_MESSAGES_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            processed_message_ids = [str(item) for item in data][-MAX_PROCESSED_MESSAGE_IDS:]
+        else:
+            processed_message_ids = []
+    except (FileNotFoundError, json.JSONDecodeError):
+        processed_message_ids = []
+
+
+def _save_processed_message_ids():
+    with open(PROCESSED_MESSAGES_FILE, "w", encoding="utf-8") as f:
+        json.dump(processed_message_ids[-MAX_PROCESSED_MESSAGE_IDS:], f, ensure_ascii=False, indent=2)
+
+
+def has_processed_message(message_id: str | None) -> bool:
+    return bool(message_id) and message_id in processed_message_ids
+
+
+def mark_message_processed(message_id: str | None):
+    if not message_id or message_id in processed_message_ids:
+        return
+    processed_message_ids.append(message_id)
+    if len(processed_message_ids) > MAX_PROCESSED_MESSAGE_IDS:
+        del processed_message_ids[:-MAX_PROCESSED_MESSAGE_IDS]
+    _save_processed_message_ids()
+
+
 SYSTEM_PROMPT = (
     "You are an AI assistant for a small Indian Kirana store owner. "
     "The owner sends messages in Tamil, Hindi, Telugu, or English about stock, sales, "
@@ -331,6 +417,7 @@ SYSTEM_PROMPT = (
 @app.on_event("startup")
 def startup():
     _load_pending()
+    _load_processed_message_ids()
     try:
         init_db()
         logger.info("Database initialized")
@@ -377,8 +464,13 @@ async def receive_message(request: Request):
         return {"status": "ok"}
 
     msg_type = message.get("type")
+    message_id = message.get("id")
     from_number = message["from"]
-    logger.info("Received msg_type=%s from %s", msg_type, from_number)
+    logger.info("Received msg_type=%s from %s message_id=%s", msg_type, from_number, message_id)
+
+    if has_processed_message(message_id):
+        logger.info("Skipping duplicate WhatsApp delivery for message_id=%s", message_id)
+        return {"status": "ok", "deduplicated": True}
 
     if msg_type == "text":
         text = sanitize_input(message["text"]["body"])
@@ -424,7 +516,9 @@ async def receive_message(request: Request):
         await send_whatsapp_message(from_number, reply)
     except Exception as e:
         logger.error("WhatsApp send error: %s", e)
+        return {"status": "ok"}
 
+    mark_message_processed(message_id)
     return {"status": "ok"}
 
 
@@ -647,6 +741,84 @@ def format_stock_response(items: list[dict], language: str) -> str:
             "english": f"Last updated: {ts}",
         }
         lines.append(footer.get(language, footer["english"]))
+
+    return "\n".join(lines)
+
+
+def _status_emoji(status: str) -> str:
+    if status == "stockout":
+        return "🔴"
+    if status == "low_stock":
+        return "🟡"
+    return "🟢"
+
+
+def _format_updated_at(last, language: str) -> str:
+    if not last:
+        return ""
+
+    ts = last.strftime("%d %b %I:%M %p") if hasattr(last, "strftime") else str(last)
+    labels = {
+        "tamil": f"Last update: {ts}",
+        "hindi": f"Last update: {ts}",
+        "telugu": f"Last update: {ts}",
+        "english": f"Last updated: {ts}",
+    }
+    return labels.get(language, labels["english"])
+
+
+def _group_inventory_items(items: list[dict]) -> dict[str, list[dict]]:
+    grouped = {"stockout": [], "low_stock": [], "in_stock": [], "unknown": []}
+    for item in items:
+        grouped.setdefault(item.get("status", "unknown"), []).append(item)
+    return grouped
+
+
+def format_stock_response(items: list[dict], language: str) -> str:
+    """Build a compact stock summary that reads well in WhatsApp."""
+    if not items:
+        empty = {
+            "tamil": "Anna, stock records onnum illa. Inniku enna vanginalum sollunga, save panniduven! âœ“",
+            "hindi": "Bhai, abhi stock mein kuch nahi hai. Aaj kya laye wo batao, save kar dunga! âœ“",
+            "telugu": "Anna, stock records emi levu. Ee roju emi konnaro cheppandi, save chestanu! âœ“",
+            "english": "No stock records yet. Tell me what you bought today and I'll start tracking! âœ“",
+        }
+        return empty.get(language, empty["english"])
+
+    headers = {
+        "tamil": "Anna, un inventory summary:",
+        "hindi": "Bhai, tera inventory summary:",
+        "telugu": "Anna, mee inventory summary:",
+        "english": "Inventory summary:",
+    }
+    section_titles = {
+        "stockout": {"tamil": "Out of stock", "hindi": "Out of stock", "telugu": "Out of stock", "english": "Out of stock"},
+        "low_stock": {"tamil": "Low stock", "hindi": "Low stock", "telugu": "Low stock", "english": "Low stock"},
+        "in_stock": {"tamil": "In stock", "hindi": "In stock", "telugu": "In stock", "english": "In stock"},
+        "unknown": {"tamil": "Unclear quantity", "hindi": "Unclear quantity", "telugu": "Unclear quantity", "english": "Unclear quantity"},
+    }
+
+    grouped = _group_inventory_items(items)
+    lines = [headers.get(language, headers["english"])]
+
+    for status in ("stockout", "low_stock", "in_stock", "unknown"):
+        bucket = grouped.get(status) or []
+        if not bucket:
+            continue
+
+        title = section_titles[status].get(language, section_titles[status]["english"])
+        lines.append("")
+        lines.append(f"{_status_emoji(status)} {title} ({len(bucket)})")
+        for item in bucket:
+            name = get_display_name(item["item_normalised"], language)
+            qty = _format_qty(item.get("estimated_qty"), item.get("qty_unit"))
+            lines.append(f"- {name}: {qty}")
+
+    lines.append("")
+    lines.append(f"Total items: {len(items)}")
+    updated = _format_updated_at(items[0].get("last_updated"), language)
+    if updated:
+        lines.append(updated)
 
     return "\n".join(lines)
 
