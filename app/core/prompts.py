@@ -52,7 +52,7 @@ CLASSIFY_SYSTEM_PROMPT = (
     "'Sugar khatam ho gaya' -> stockout\n"
     "'Maavu kum aagidhu' -> low_stock\n"
     "'Yaaru kadan vanginalanga' -> udhaar_query\n"
-)"
+)
 
 COMPOUND_EXTRACT_PROMPT = (
     "You are MarketPulse AI, an assistant for a small Indian Kirana store owner. "
