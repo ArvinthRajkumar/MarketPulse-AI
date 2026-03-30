@@ -2252,20 +2252,26 @@ def normalize_item(text: str) -> str | dict:
 
         first_tamil = ITEM_CATALOG.get(options[0], {}).get("display_tamil", options[0])
         first_hindi = ITEM_CATALOG.get(options[0], {}).get("display_hindi", options[0])
+        first_english = ITEM_CATALOG.get(options[0], {}).get("display_english", options[0])
         first_telugu = ITEM_CATALOG.get(options[0], {}).get("display_telugu",
-                       ITEM_CATALOG.get(options[0], {}).get("display_hindi", options[0]))
+                       ITEM_CATALOG.get(options[0], {}).get("display_english", options[0]))
 
         options_text_telugu = "\n".join(
-            f"{i}. {ITEM_CATALOG.get(o, {}).get('display_telugu', ITEM_CATALOG.get(o, {}).get('display_hindi', o))}"
+            f"{i}. {ITEM_CATALOG.get(o, {}).get('display_telugu', ITEM_CATALOG.get(o, {}).get('display_english', o))}"
+            for i, o in enumerate(options, 1)
+        )
+        options_text_english = "\n".join(
+            f"{i}. {ITEM_CATALOG.get(o, {}).get('display_english', o)}"
             for i, o in enumerate(options, 1)
         )
 
         return {
             "needs_clarification": True,
             "original_text": text.strip(),
-            "question_tamil": f"Neengal solradhu '{first_tamil}'-aa? Number sollunga:\n{options_text_tamil}",
-            "question_hindi": f"Aap '{first_hindi}' bol rahe hain? Number bataiye:\n{options_text_hindi}",
-            "question_telugu": f"Meeru cheppindi '{first_telugu}' aa? Number cheppandi:\n{options_text_telugu}",
+            "question_tamil": f"நீங்கள் சொல்வது '{first_tamil}'-ஆ? நம்பர் சொல்லுங்க:\n{options_text_tamil}",
+            "question_hindi": f"आप '{first_hindi}' बोल रहे हैं? नंबर बताइए:\n{options_text_hindi}",
+            "question_telugu": f"మీరు చెప్పింది '{first_telugu}'-ఆ? నంబర్ చెప్పండి:\n{options_text_telugu}",
+            "question_english": f"Did you mean '{first_english}'? Reply with a number:\n{options_text_english}",
             "options": options,
         }
 

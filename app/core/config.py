@@ -27,7 +27,11 @@ VERIFY_TOKEN = os.getenv("VERIFY_TOKEN")
 SARVAM_API_KEY = os.getenv("SARVAM_API_KEY")
 WHATSAPP_APP_SECRET = os.getenv("WHATSAPP_APP_SECRET", "")
 TEST_API_KEY = os.getenv("TEST_API_KEY", "")
-ALERTS_API_KEY = os.getenv("ALERTS_API_KEY", TEST_API_KEY)
+ALERTS_API_KEY = os.getenv("ALERTS_API_KEY", "")
+WHATSAPP_API_VERSION = os.getenv("WHATSAPP_API_VERSION", "v22.0")
+SARVAM_MODEL = os.getenv("SARVAM_MODEL", "saarika:v2.5")
+MAX_AUDIO_BYTES = int(os.getenv("MAX_AUDIO_BYTES", str(10 * 1024 * 1024)))
+STALE_MESSAGE_MAX_AGE_SECONDS = int(os.getenv("STALE_MESSAGE_MAX_AGE_SECONDS", "600"))
 
 _groq_api_key = os.getenv("GROQ_API_KEY")
 groq_client = Groq(api_key=_groq_api_key) if _groq_api_key else None
