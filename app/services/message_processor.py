@@ -4,7 +4,7 @@ import json
 
 from app.catalog.item_normalizer import get_brand_owner, get_category, get_display_name, normalize_item, resolve_clarification
 from app.core.config import GROQ_MODEL, groq_client, logger
-from app.core.prompts import CLASSIFY_SYSTEM_PROMPT, TEST_EXTRACT_PROMPT, get_reply_system_prompt
+from app.core.prompts import CLASSIFY_SYSTEM_PROMPT, COMPOUND_EXTRACT_PROMPT, TEST_EXTRACT_PROMPT, get_reply_system_prompt
 from app.services.formatters import (
     build_confirmation_buttons,
     build_confirmation_edit_reply,
@@ -34,6 +34,7 @@ EVENT_TYPES = {
     "supplier_info",
     "stock_query",
     "udhaar_query",
+    "compound",
     "unknown",
 }
 
@@ -90,9 +91,9 @@ def build_fallback_reply(text: str, reply_language: str) -> str:
     except Exception as exc:
         logger.error("Groq fallback reply error: %s", exc)
         fallback = {
-            "tamil": "Seri anna, note pannitten!",
-            "hindi": "Theek hai bhai, note kar liya!",
-            "telugu": "Sare anna, note chesanu!",
+            "tamil": "சரி அண்ணா, பதிவு பண்ணிட்டேன்!",
+            "hindi": "ठीक है भाई, नोट कर लिया!",
+            "telugu": "సరే అన్నా, నోట్ చేసాను!",
             "english": "Okay, noted!",
         }
         return fallback.get(reply_language, fallback["english"])
@@ -172,6 +173,36 @@ def confirm_pending_event(from_number: str) -> dict:
     if not pending:
         return {"language": "english", "ai_reply": build_missing_confirmation_reply("english")}
 
+    language = pending.get("reply_language", "english")
+
+    if pending.get("is_compound"):
+        events = pending.get("events") or []
+        try:
+            for event in events:
+                save_processed_event(
+                    from_number=from_number,
+                    text=pending.get("raw_content", ""),
+                    input_language=pending.get("input_language", "english"),
+                    event_type=normalize_event_type(event.get("event_type")),
+                    extracted_data=event.get("extracted_data", {}),
+                    input_type=pending.get("input_type", "text"),
+                )
+        except Exception as exc:
+            logger.error("Database save error (compound): %s", exc)
+            raise
+        pending_confirmation_store.delete(from_number)
+        saved_types = {normalize_event_type(e.get("event_type")) for e in events}
+        return {
+            "language": language,
+            "ai_reply": build_confirmation_saved_reply(language),
+            "event_type": "compound",
+            "extracted_data": {},
+            "trigger_low_stock_scan": bool(saved_types & INVENTORY_MUTATING_EVENT_TYPES),
+            "trigger_low_stock_scan_store_id": from_number,
+            "trigger_working_capital_offer": "restock" in saved_types,
+            "trigger_working_capital_offer_store_id": from_number,
+        }
+
     event_type = normalize_event_type(pending.get("event_type"))
     try:
         save_processed_event(
@@ -187,7 +218,6 @@ def confirm_pending_event(from_number: str) -> dict:
         raise
 
     pending_confirmation_store.delete(from_number)
-    language = pending.get("reply_language", "english")
     return {
         "language": language,
         "ai_reply": build_confirmation_saved_reply(language),
@@ -227,6 +257,81 @@ def _normalize_extracted_items(extracted_data: dict) -> list[dict]:
     return clarifications_needed
 
 
+def _handle_compound_message(text: str, from_number: str, input_type: str, reply_language: str, input_language: str) -> dict:
+    """Extract and confirm multiple events from a single compound message."""
+    try:
+        if groq_client is None:
+            raise RuntimeError("Groq client unavailable")
+        response = groq_client.chat.completions.create(
+            model=GROQ_MODEL,
+            max_tokens=700,
+            messages=[
+                {"role": "system", "content": COMPOUND_EXTRACT_PROMPT.format(language=reply_language)},
+                {"role": "user", "content": text},
+            ],
+        )
+        parsed = json.loads(response.choices[0].message.content)
+    except Exception as exc:
+        logger.error("Groq compound extract error: %s", exc)
+        return {
+            "from_number": from_number,
+            "message": text,
+            "input_type": input_type,
+            "language": reply_language,
+            "ai_reply": build_fallback_reply(text, reply_language),
+            "event_type": "unknown",
+            "extracted_data": {},
+        }
+
+    events = parsed.get("events") or []
+    ai_reply = parsed.get("reply") or build_fallback_reply(text, reply_language)
+
+    # Normalize items in all events
+    for event in events:
+        _normalize_extracted_items(event.get("extracted_data", {}))
+
+    valid_events = [e for e in events if normalize_event_type(e.get("event_type")) in CONFIRMABLE_EVENT_TYPES]
+    if not valid_events:
+        return {
+            "from_number": from_number,
+            "message": text,
+            "input_type": input_type,
+            "language": reply_language,
+            "ai_reply": ai_reply,
+            "event_type": "unknown",
+            "extracted_data": {},
+        }
+
+    # Build combined confirmation text
+    from app.services.formatters import build_compound_confirmation_text, build_confirmation_footer, build_confirmation_buttons
+    confirmation_text = build_compound_confirmation_text(events=valid_events, language=reply_language)
+
+    pending_confirmation_store.set(
+        from_number,
+        {
+            "raw_content": text,
+            "input_type": input_type,
+            "input_language": input_language,
+            "reply_language": reply_language,
+            "is_compound": True,
+            "events": valid_events,
+        },
+    )
+    return {
+        "from_number": from_number,
+        "message": text,
+        "input_type": input_type,
+        "language": reply_language,
+        "event_type": "compound",
+        "extracted_data": {},
+        "ai_reply": ai_reply,
+        "needs_confirmation": True,
+        "confirmation_text": confirmation_text,
+        "confirmation_footer": build_confirmation_footer(reply_language),
+        "confirmation_buttons": build_confirmation_buttons(reply_language),
+    }
+
+
 def process_business_message(text: str, from_number: str, input_type: str = "text") -> dict:
     understanding = understand_message(text)
     reply_language = understanding.reply_language
@@ -235,9 +340,9 @@ def process_business_message(text: str, from_number: str, input_type: str = "tex
 
     if is_prompt_injection(cleaned_message):
         reject = {
-            "tamil": "Anna, idhu puriyala. Stock update-a sollunga!",
-            "hindi": "Bhai, yeh samajh nahi aaya. Stock update batao!",
-            "telugu": "Anna, idi ardham kaaledu. Stock update cheppandi!",
+            "tamil": "மன்னிக்கவும், இந்த கோரிக்கையை என்னால் புரிந்துகொள்ள முடியவில்லை.",
+            "hindi": "माफ़ करें, यह समझ नहीं आया। स्टॉक अपडेट बताएं।",
+            "telugu": "క్షమించండి, ఇది అర్థం కాలేదు. స్టాక్ అప్‌డేట్ చెప్పండి.",
             "english": "Sorry, I didn't understand. Please send a stock update!",
         }
         return {
@@ -308,6 +413,9 @@ def process_business_message(text: str, from_number: str, input_type: str = "tex
 
     if event_type in {"stock_query", "udhaar_query"}:
         return handle_query(event_type, from_number, text, reply_language, input_type)
+
+    if event_type == "compound":
+        return _handle_compound_message(text, from_number, input_type, reply_language, input_language)
 
     try:
         if groq_client is None:

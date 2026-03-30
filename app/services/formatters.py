@@ -72,28 +72,28 @@ def format_inventory_response(items: list[dict], language: str) -> str:
     if not items:
         empty = {
             "tamil": "அண்ணா, இன்னும் ஸ்டாக் பதிவு எதுவும் இல்லை. இன்று என்ன வாங்கினீங்கன்னு சொல்லுங்க, நான் பதிவு பண்ணிடுறேன்!",
-            "hindi": "Bhai, abhi stock mein kuch nahi hai. Aaj kya laye wo batao, save kar dunga!",
-            "telugu": "Anna, stock records emi levu. Ee roju emi konnaro cheppandi, save chestanu!",
+            "hindi": "भाई, अभी स्टॉक में कुछ नहीं है। आज क्या लाए वो बताओ, सेव कर दूंगा!",
+            "telugu": "అన్నా, ఇంకా స్టాక్ రికార్డులు లేవు. ఈ రోజు ఏమి కొన్నారో చెప్పండి, సేవ్ చేస్తాను!",
             "english": "No stock records yet. Tell me what you bought today and I'll start tracking!",
         }
         return empty.get(language, empty["english"])
 
     headers = {
         "tamil": "உங்கள் சரக்கு சுருக்கம்:",
-        "hindi": "Bhai, tera inventory summary:",
-        "telugu": "Anna, mee inventory summary:",
+        "hindi": "भाई, तेरा इन्वेंटरी सारांश:",
+        "telugu": "అన్నా, మీ ఇన్వెంటరీ సారాంశం:",
         "english": "Inventory summary:",
     }
     section_titles = {
-        "stockout": {"tamil": "ஸ்டாக் இல்லை", "hindi": "Out of stock", "telugu": "Out of stock", "english": "Out of stock"},
-        "low_stock": {"tamil": "ஸ்டாக் குறைவு", "hindi": "Low stock", "telugu": "Low stock", "english": "Low stock"},
-        "in_stock": {"tamil": "கையிருப்பில் உள்ளது", "hindi": "In stock", "telugu": "In stock", "english": "In stock"},
-        "unknown": {"tamil": "அளவு தெளிவில்லை", "hindi": "Unclear quantity", "telugu": "Unclear quantity", "english": "Unclear quantity"},
+        "stockout": {"tamil": "ஸ்டாக் இல்லை", "hindi": "स्टॉक खत्म", "telugu": "స్టాక్ అయిపోయింది", "english": "Out of stock"},
+        "low_stock": {"tamil": "ஸ்டாக் குறைவு", "hindi": "कम स्टॉक", "telugu": "తక్కువ స్టాక్", "english": "Low stock"},
+        "in_stock": {"tamil": "கையிருப்பில் உள்ளது", "hindi": "स्टॉक में है", "telugu": "స్టాక్ ఉంది", "english": "In stock"},
+        "unknown": {"tamil": "அளவு தெளிவில்லை", "hindi": "मात्रा अज्ञात", "telugu": "పరిమాణం తెలియదు", "english": "Unclear quantity"},
     }
     total_labels = {
         "tamil": f"மொத்த பொருட்கள்: {len(items)}",
-        "hindi": f"Total items: {len(items)}",
-        "telugu": f"Total items: {len(items)}",
+        "hindi": f"कुल आइटम: {len(items)}",
+        "telugu": f"మొత్తం వస్తువులు: {len(items)}",
         "english": f"Total items: {len(items)}",
     }
 
@@ -123,8 +123,8 @@ def format_udhaar_response(records: list[dict], language: str) -> str:
     if not records:
         empty = {
             "tamil": "அண்ணா, யாரிடமும் நிலுவை கடன் இல்லை. எல்லாமே கிளியர்!",
-            "hindi": "Bhai, kisi ka bhi udhaar nahi hai. Sab clear hai!",
-            "telugu": "Anna, evariki appu ledu. Clean ga undi!",
+            "hindi": "भाई, किसी का भी उधार नहीं है। सब क्लियर है!",
+            "telugu": "అన్నా, ఎవరికీ అప్పు లేదు. అన్నీ క్లియర్!",
             "english": "No outstanding credit. All clear!",
         }
         return empty.get(language, empty["english"])
@@ -132,8 +132,8 @@ def format_udhaar_response(records: list[dict], language: str) -> str:
     total = sum(record.get("balance", 0) for record in records)
     header = {
         "tamil": f"மொத்த நிலுவை கடன்: Rs {total:,.0f}",
-        "hindi": f"Bhai, total udhaar: Rs {total:,.0f}",
-        "telugu": f"Anna, total appu: Rs {total:,.0f}",
+        "hindi": f"भाई, कुल उधार: Rs {total:,.0f}",
+        "telugu": f"అన్నా, మొత్తం అప్పు: Rs {total:,.0f}",
         "english": f"Total outstanding credit: Rs {total:,.0f}",
     }
     lines = [header.get(language, header["english"])]
@@ -145,26 +145,30 @@ def format_udhaar_response(records: list[dict], language: str) -> str:
 def build_confirmation_text(*, event_type: str, extracted_data: dict, language: str) -> str:
     headers = {
         "tamil": "இதை சேமிக்க முன்னாடி உறுதி செய்யுங்க:",
-        "hindi": "Save karne se pehle confirm karo:",
-        "telugu": "Save cheyyadaniki mundu confirm cheyandi:",
+        "hindi": "सेव करने से पहले पुष्टि करें:",
+        "telugu": "సేవ్ చేయడానికి ముందు నిర్ధారించండి:",
         "english": "Please confirm this entry before I save it:",
     }
     event_labels = {
-        "restock": {"tamil": "புதிய சரக்கு", "default": "Restock"},
-        "sale": {"tamil": "விற்பனை", "default": "Sale"},
-        "stockout": {"tamil": "ஸ்டாக் முடிந்தது", "default": "Stock out"},
-        "low_stock": {"tamil": "ஸ்டாக் குறைவு", "default": "Low stock"},
-        "price_change": {"tamil": "விலை மாற்றம்", "default": "Price change"},
-        "udhaar_given": {"tamil": "கடன் கொடுத்தது", "default": "Udhaar given"},
-        "udhaar_collected": {"tamil": "கடன் வசூல்", "default": "Udhaar collected"},
-        "traffic_signal": {"tamil": "கடை குறிப்பு", "default": "Traffic note"},
-        "supplier_info": {"tamil": "சப்ளையர் தகவல்", "default": "Supplier info"},
-        "unknown": {"tamil": "பதிவு", "default": "Entry"},
+        "restock": {"tamil": "புதிய சரக்கு", "hindi": "रीस्टॉक", "telugu": "రీస్టాక్", "default": "Restock"},
+        "sale": {"tamil": "விற்பனை", "hindi": "बिक्री", "telugu": "అమ్మకం", "default": "Sale"},
+        "stockout": {"tamil": "ஸ்டாக் முடிந்தது", "hindi": "स्टॉक खत्म", "telugu": "స్టాక్ అయిపోయింది", "default": "Stock out"},
+        "low_stock": {"tamil": "ஸ்டாக் குறைவு", "hindi": "कम स्टॉक", "telugu": "తక్కువ స్టాక్", "default": "Low stock"},
+        "price_change": {"tamil": "விலை மாற்றம்", "hindi": "कीमत बदली", "telugu": "ధర మారింది", "default": "Price change"},
+        "udhaar_given": {"tamil": "கடன் கொடுத்தது", "hindi": "उधार दिया", "telugu": "అప్పు ఇచ్చారు", "default": "Udhaar given"},
+        "udhaar_collected": {"tamil": "கடன் வசூல்", "hindi": "उधार वसूल", "telugu": "అప్పు వసూలు", "default": "Udhaar collected"},
+        "traffic_signal": {"tamil": "கடை குறிப்பு", "hindi": "दुकान नोट", "telugu": "షాప్ నోట్", "default": "Traffic note"},
+        "supplier_info": {"tamil": "சப்ளையர் தகவல்", "hindi": "सप्लायर जानकारी", "telugu": "సప్లయర్ సమాచారం", "default": "Supplier info"},
+        "unknown": {"tamil": "பதிவு", "hindi": "एंट्री", "telugu": "ఎంట్రీ", "default": "Entry"},
     }
+    type_prefixes = {"tamil": "வகை", "hindi": "प्रकार", "telugu": "రకం", "english": "Type"}
+    party_labels = {"tamil": "பெயர்", "hindi": "पार्टी", "telugu": "పార్టీ", "english": "Party"}
+    amount_labels = {"tamil": "தொகை", "hindi": "राशि", "telugu": "మొత్తం", "english": "Amount"}
+    price_labels = {"tamil": "புதிய விலை", "hindi": "नई कीमत", "telugu": "కొత్త ధర", "english": "New price"}
 
     label = event_labels.get(event_type, event_labels["unknown"])
-    type_label = label["tamil"] if language == "tamil" else label["default"]
-    type_prefix = "வகை" if language == "tamil" else "Type"
+    type_label = label.get(language, label["default"])
+    type_prefix = type_prefixes.get(language, "Type")
     lines = [headers.get(language, headers["english"]), f"{type_prefix}: {type_label}"]
 
     items = extracted_data.get("items") or []
@@ -180,25 +184,46 @@ def build_confirmation_text(*, event_type: str, extracted_data: dict, language: 
 
     party_name = extracted_data.get("party_name") or extracted_data.get("customer_name")
     if party_name:
-        lines.append(f"{'பெயர்' if language == 'tamil' else 'Party'}: {party_name}")
+        lines.append(f"{party_labels.get(language, 'Party')}: {party_name}")
 
     total_amount = extracted_data.get("total_amount")
     if total_amount not in (None, ""):
-        lines.append(f"{'தொகை' if language == 'tamil' else 'Amount'}: Rs {total_amount}")
+        lines.append(f"{amount_labels.get(language, 'Amount')}: Rs {total_amount}")
 
     if event_type == "price_change" and items:
         item = items[0]
         if item.get("price") not in (None, ""):
-            lines.append(f"{'புதிய விலை' if language == 'tamil' else 'New price'}: Rs {item.get('price')}")
+            lines.append(f"{price_labels.get(language, 'New price')}: Rs {item.get('price')}")
 
+    return "\n".join(lines)
+
+
+def build_compound_confirmation_text(*, events: list[dict], language: str) -> str:
+    headers = {
+        "tamil": "இந்த இரண்டு பதிவுகளையும் சேமிக்க உறுதி செய்யுங்க:",
+        "hindi": "इन दोनों एंट्री को सेव करने से पहले पुष्टि करें:",
+        "telugu": "ఈ రెండు ఎంట్రీలను సేవ్ చేయడానికి నిర్ధారించండి:",
+        "english": "Please confirm both entries before I save them:",
+    }
+    lines = [headers.get(language, headers["english"])]
+    for i, event in enumerate(events, 1):
+        lines.append("")
+        sub_text = build_confirmation_text(
+            event_type=event.get("event_type", "unknown"),
+            extracted_data=event.get("extracted_data", {}),
+            language=language,
+        )
+        entry_label = {"tamil": "பதிவு", "hindi": "एंट्री", "telugu": "ఎంట్రీ", "english": "Entry"}
+        lines.append(f"{entry_label.get(language, 'Entry')} {i}:")
+        lines.extend(sub_text.split("\n")[1:])
     return "\n".join(lines)
 
 
 def build_confirmation_footer(language: str) -> str:
     footers = {
         "tamil": "உறுதி செய்ய அல்லது திருத்த ஒரு பொத்தானை அழுத்துங்கள்.",
-        "hindi": "Confirm ya edit ke liye button dabao.",
-        "telugu": "Confirm leka edit kosam button tap cheyandi.",
+        "hindi": "पुष्टि करने या बदलने के लिए बटन दबाएं।",
+        "telugu": "నిర్ధారించడానికి లేదా సవరించడానికి బటన్ నొక్కండి.",
         "english": "Tap a button to confirm or edit.",
     }
     return footers.get(language, footers["english"])
@@ -207,8 +232,8 @@ def build_confirmation_footer(language: str) -> str:
 def build_confirmation_buttons(language: str) -> list[dict[str, str]]:
     labels = {
         "tamil": ("உறுதி", "திருத்து"),
-        "hindi": ("Pakka", "Badlein"),
-        "telugu": ("Nirdharinchu", "Savarinchu"),
+        "hindi": ("पक्का", "बदलें"),
+        "telugu": ("నిర్ధారించు", "సవరించు"),
         "english": ("Confirm", "Edit"),
     }
     confirm_label, edit_label = labels.get(language, labels["english"])
@@ -221,8 +246,8 @@ def build_confirmation_buttons(language: str) -> list[dict[str, str]]:
 def build_confirmation_saved_reply(language: str) -> str:
     replies = {
         "tamil": "சரி அண்ணா, உறுதி செய்யப்பட்டு சேமிச்சுட்டேன்.",
-        "hindi": "Theek hai bhai, confirm ho gaya. Save kar diya.",
-        "telugu": "Sare anna, confirm ayyindi. Save chesanu.",
+        "hindi": "ठीक है भाई, पुष्टि हो गई। सेव कर दिया।",
+        "telugu": "సరే అన్నా, నిర్ధారించబడింది. సేవ్ చేసాను.",
         "english": "Confirmed. I saved it.",
     }
     return replies.get(language, replies["english"])
@@ -231,8 +256,8 @@ def build_confirmation_saved_reply(language: str) -> str:
 def build_confirmation_edit_reply(language: str) -> str:
     replies = {
         "tamil": "சரி அண்ணா, சரியான பதிவை மறுபடியும் அனுப்புங்க. நான் மீண்டும் பார்க்கிறேன்.",
-        "hindi": "Theek hai bhai, sahi entry dobara bhejo. Main phir check karunga.",
-        "telugu": "Sare anna, correct update malli pampandi. Nenu malli check chestanu.",
+        "hindi": "ठीक है भाई, सही एंट्री दोबारा भेजो। मैं फिर से चेक करूंगा।",
+        "telugu": "సరే అన్నా, సరైన అప్‌డేట్ మళ్ళీ పంపండి. నేను మళ్ళీ చెక్ చేస్తాను.",
         "english": "Okay. Send the corrected entry and I will check it again.",
     }
     return replies.get(language, replies["english"])
@@ -241,8 +266,8 @@ def build_confirmation_edit_reply(language: str) -> str:
 def build_missing_confirmation_reply(language: str) -> str:
     replies = {
         "tamil": "இப்போ உறுதி செய்ய வேண்டிய பதிவு எதுவும் இல்லை.",
-        "hindi": "Confirm karne ke liye koi pending entry nahi hai.",
-        "telugu": "Confirm cheyyadaniki pending entry emi ledu.",
+        "hindi": "अभी पुष्टि करने के लिए कोई पेंडिंग एंट्री नहीं है।",
+        "telugu": "ఇప్పుడు నిర్ధారించడానికి పెండింగ్ ఎంట్రీ ఏమీ లేదు.",
         "english": "There is no pending entry to confirm right now.",
     }
     return replies.get(language, replies["english"])
@@ -304,10 +329,10 @@ def build_loan_offer_button_reply(*, action: str, item_name: str, language: str)
 
 def build_working_capital_offer_text(language: str) -> str:
     replies = {
-        "tamil": f"50 கிலோ அரிசி சேர்க்கப்பட்டது. உங்கள் ஸ்டாக் நல்லா இருக்கு. வரவிருக்கும் பண்டிகை சீசனுக்கு கூடுதல் பணம் வேணுமா? உடனடி Rs {WORKING_CAPITAL_LOAN_AMOUNT:,} வேலை மூலதன கடன் கிடைக்கும்.",
-        "hindi": f"50 kilo rice add ho gaya. Aapka stock accha lag raha hai. Festival season ke liye extra cash chahiye? Instant Rs {WORKING_CAPITAL_LOAN_AMOUNT:,} working capital loan mil sakta hai.",
-        "telugu": f"50 kilo rice add ayyindi. Mee stock bagundi. Festival season kosam extra cash kavala? Instant Rs {WORKING_CAPITAL_LOAN_AMOUNT:,} working capital loan pondavachu.",
-        "english": f"50 kilo rice added. Your stock is looking good. Need extra cash for the upcoming festival season? Get an instant Rs {WORKING_CAPITAL_LOAN_AMOUNT:,} working capital loan.",
+        "tamil": f"உங்கள் ஸ்டாக் நல்லா இருக்கு. வரவிருக்கும் பண்டிகை சீசனுக்கு கூடுதல் பணம் வேணுமா? உடனடி Rs {WORKING_CAPITAL_LOAN_AMOUNT:,} வேலை மூலதன கடன் கிடைக்கும்.",
+        "hindi": f"आपका स्टॉक अच्छा दिख रहा है। त्योहारी सीज़न के लिए अतिरिक्त पैसे चाहिए? तुरंत Rs {WORKING_CAPITAL_LOAN_AMOUNT:,} का वर्किंग कैपिटल लोन मिल सकता है।",
+        "telugu": f"మీ స్టాక్ బాగుంది. పండుగ సీజన్ కోసం అదనపు డబ్బు కావాలా? వెంటనే Rs {WORKING_CAPITAL_LOAN_AMOUNT:,} వర్కింగ్ క్యాపిటల్ లోన్ పొందవచ్చు.",
+        "english": f"Your stock is looking good. Need extra cash for the upcoming festival season? Get an instant Rs {WORKING_CAPITAL_LOAN_AMOUNT:,} working capital loan.",
     }
     return replies.get(language, replies["english"])
 
