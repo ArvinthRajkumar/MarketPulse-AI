@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from app.core.config import PHONE_NUMBER_ID, WHATSAPP_APP_SECRET, WHATSAPP_TOKEN, logger
+from app.core.config import PHONE_NUMBER_ID, WHATSAPP_API_VERSION, WHATSAPP_APP_SECRET, WHATSAPP_TOKEN, logger
 
 
 def verify_webhook_signature(payload: bytes, signature: str) -> bool:
@@ -24,8 +24,15 @@ def is_safe_url(url: str) -> bool:
     hostname = (parsed.hostname or "").lower()
     if hostname in ("localhost", "0.0.0.0", "[::]", "[::1]", "::1"):
         return False
-    if hostname.startswith(("127.", "169.254.", "10.", "192.168.", "172.")):
+    if hostname.startswith(("127.", "169.254.", "10.", "192.168.")):
         return False
+    if hostname.startswith("172."):
+        try:
+            second_octet = int(hostname.split(".")[1])
+            if 16 <= second_octet <= 31:
+                return False
+        except (IndexError, ValueError):
+            return False
     return True
 
 
@@ -67,7 +74,7 @@ async def send_whatsapp_buttons(to: str, body_text: str, buttons: list[dict[str,
 
 
 async def _post_whatsapp_payload(to: str, payload: dict):
-    url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
+    url = f"https://graph.facebook.com/{WHATSAPP_API_VERSION}/{PHONE_NUMBER_ID}/messages"
     headers = {
         "Authorization": f"Bearer {WHATSAPP_TOKEN}",
         "Content-Type": "application/json",

@@ -239,7 +239,12 @@ def delete_pending_confirmation(store_id: str):
     _delete_json_payload("pending_confirmations", store_id)
 
 
+_ALLOWED_PAYLOAD_TABLES = frozenset({"pending_clarifications", "pending_confirmations"})
+
+
 def _get_json_payload(table_name: str, store_id: str) -> dict[str, Any] | None:
+    if table_name not in _ALLOWED_PAYLOAD_TABLES:
+        raise ValueError(f"Table '{table_name}' is not permitted")
     conn = get_connection()
     try:
         with conn.cursor() as cur:
@@ -251,6 +256,8 @@ def _get_json_payload(table_name: str, store_id: str) -> dict[str, Any] | None:
 
 
 def _upsert_json_payload(table_name: str, store_id: str, payload: dict[str, Any]):
+    if table_name not in _ALLOWED_PAYLOAD_TABLES:
+        raise ValueError(f"Table '{table_name}' is not permitted")
     conn = get_connection()
     try:
         with conn.cursor() as cur:
@@ -270,6 +277,8 @@ def _upsert_json_payload(table_name: str, store_id: str, payload: dict[str, Any]
 
 
 def _delete_json_payload(table_name: str, store_id: str):
+    if table_name not in _ALLOWED_PAYLOAD_TABLES:
+        raise ValueError(f"Table '{table_name}' is not permitted")
     conn = get_connection()
     try:
         with conn.cursor() as cur:

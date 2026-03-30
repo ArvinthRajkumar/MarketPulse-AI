@@ -5,12 +5,12 @@ import tempfile
 
 import httpx
 
-from app.core.config import SARVAM_API_KEY, WHATSAPP_TOKEN, logger
+from app.core.config import MAX_AUDIO_BYTES, SARVAM_API_KEY, SARVAM_MODEL, WHATSAPP_API_VERSION, WHATSAPP_TOKEN, logger
 
 AUDIO_FALLBACK = {
-    "tamil": "Anna, audio clear-a kedaikala. Text la message pannunga.",
-    "hindi": "Bhai, audio clear nahi mila. Text mein message karo.",
-    "telugu": "Anna, audio clear ga raaledu. Text lo message cheyandi.",
+    "tamil": "அண்ணா, ஆடியோ கிளியர்-ஆ கிடைக்கலை. டெக்ஸ்ட்ல மெசேஜ் பண்ணுங்க.",
+    "hindi": "भाई, ऑडियो साफ नहीं आया। टेक्स्ट में मेसेज करो।",
+    "telugu": "అన్నా, ఆడియో క్లియర్‌గా రాలేదు. టెక్స్ట్‌లో మెసేజ్ చేయండి.",
     "english": "Sorry, couldn't process the audio. Please send a text message.",
 }
 
@@ -19,7 +19,7 @@ async def download_whatsapp_audio(media_id: str) -> str | None:
     try:
         async with httpx.AsyncClient() as client:
             meta_resp = await client.get(
-                f"https://graph.facebook.com/v22.0/{media_id}",
+                f"https://graph.facebook.com/{WHATSAPP_API_VERSION}/{media_id}",
                 headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
             )
             meta_resp.raise_for_status()
@@ -33,6 +33,9 @@ async def download_whatsapp_audio(media_id: str) -> str | None:
                 headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
             )
             audio_resp.raise_for_status()
+            if len(audio_resp.content) > MAX_AUDIO_BYTES:
+                logger.error("WhatsApp audio too large (%d bytes, max %d)", len(audio_resp.content), MAX_AUDIO_BYTES)
+                return None
 
             tmp = tempfile.NamedTemporaryFile(suffix=".ogg", prefix=f"mp_{media_id}_", delete=False)
             tmp.write(audio_resp.content)
@@ -49,6 +52,9 @@ async def download_audio_from_url(audio_url: str) -> str | None:
         async with httpx.AsyncClient() as client:
             resp = await client.get(audio_url, timeout=30)
             resp.raise_for_status()
+            if len(resp.content) > MAX_AUDIO_BYTES:
+                logger.error("Test audio too large (%d bytes, max %d)", len(resp.content), MAX_AUDIO_BYTES)
+                return None
             tmp = tempfile.NamedTemporaryFile(suffix=".ogg", prefix="mp_test_", delete=False)
             tmp.write(resp.content)
             tmp.close()
@@ -71,7 +77,7 @@ async def transcribe_audio_sarvam(audio_path: str) -> str | None:
                     "https://api.sarvam.ai/speech-to-text",
                     headers={"api-subscription-key": SARVAM_API_KEY},
                     files={"file": (os.path.basename(audio_path), file_handle, "audio/ogg")},
-                    data={"language_code": "unknown", "model": "saarika:v2.5"},
+                    data={"language_code": "unknown", "model": SARVAM_MODEL},
                     timeout=60,
                 )
             if resp.is_error:

@@ -7,9 +7,11 @@ from app.catalog.item_normalizer import get_display_name, normalize_item
 def get_clarification_question(clarification: dict, language: str) -> str:
     if language == "tamil":
         return clarification["question_tamil"]
+    if language == "hindi":
+        return clarification["question_hindi"]
     if language == "telugu":
-        return clarification.get("question_telugu", clarification["question_hindi"])
-    return clarification["question_hindi"]
+        return clarification.get("question_telugu") or clarification.get("question_english", clarification["question_hindi"])
+    return clarification.get("question_english", clarification["question_hindi"])
 
 
 def build_resolution_reply(item_id: str, language: str) -> str:
@@ -17,9 +19,9 @@ def build_resolution_reply(item_id: str, language: str) -> str:
     if language == "tamil":
         return f"சரி அண்ணா, '{display}'ன்னு கண்டுபிடிச்சேன். உறுதி செய்யுங்க."
     if language == "hindi":
-        return f"Accha bhai, '{display}' identify kar liya. Confirm karo."
+        return f"अच्छा भाई, '{display}' पहचान लिया। पुष्टि करो।"
     if language == "telugu":
-        return f"Sare anna, '{display}' ani identify chesanu. Confirm cheyandi."
+        return f"సరే అన్నా, '{display}' గుర్తించాను. నిర్ధారించండి."
     return f"Okay, I identified it as '{display}'. Please confirm."
 
 
@@ -48,8 +50,8 @@ def inventory_updated_label(last, language: str) -> str:
         timestamp = str(last)
     labels = {
         "tamil": f"கடைசியாக புதுப்பித்தது: {timestamp}",
-        "hindi": f"Last update: {timestamp}",
-        "telugu": f"Last update: {timestamp}",
+        "hindi": f"आखिरी अपडेट: {timestamp}",
+        "telugu": f"చివరి నవీకరణ: {timestamp}",
         "english": f"Last updated: {timestamp}",
     }
     return labels.get(language, labels["english"])
@@ -190,11 +192,6 @@ def build_confirmation_text(*, event_type: str, extracted_data: dict, language: 
     if total_amount not in (None, ""):
         lines.append(f"{amount_labels.get(language, 'Amount')}: Rs {total_amount}")
 
-    if event_type == "price_change" and items:
-        item = items[0]
-        if item.get("price") not in (None, ""):
-            lines.append(f"{price_labels.get(language, 'New price')}: Rs {item.get('price')}")
-
     return "\n".join(lines)
 
 
@@ -288,8 +285,8 @@ def build_low_stock_alert_text(*, item_name: str, qty, unit: str | None, languag
 def build_low_stock_alert_footer(language: str) -> str:
     footers = {
         "tamil": "கீழே உள்ள ஒரு தேர்வை அழுத்துங்கள்.",
-        "hindi": "Restock ke liye madad chahiye? Neeche choose karo.",
-        "telugu": "Restock help kavala? Kinda option choose cheyandi.",
+        "hindi": "रीस्टॉक के लिए मदद चाहिए? नीचे चुनें।",
+        "telugu": "రీస్టాక్ సహాయం కావాలా? కింద ఎంచుకోండి.",
         "english": "Choose an option below.",
     }
     return footers.get(language, footers["english"])
@@ -313,15 +310,15 @@ def build_loan_offer_button_reply(*, action: str, item_name: str, language: str)
     if action == "get":
         replies = {
             "tamil": f"சரி அண்ணா. {item_name} ரீஸ்டாக்குக்கான கடன் விருப்பத்தை பதிவு பண்ணிட்டேன். எங்கள் குழு விரைவில் தொடர்பு கொள்கும்.",
-            "hindi": f"Theek hai bhai. {item_name} restock ke loan interest ko note kar liya. Team jaldi touch karegi.",
-            "telugu": f"Sare anna. {item_name} restock loan interest note chesanu. Team tondaralo mimmalni contact chestundi.",
+            "hindi": f"ठीक है भाई. {item_name} रीस्टॉक के लिए लोन इंटरेस्ट नोट कर लिया। टीम जल्दी संपर्क करेगी।",
+            "telugu": f"సరే అన్నా. {item_name} రీస్టాక్ లోన్ ఆసక్తి నోట్ చేసాను. టీమ్ త్వరలో కాంటాక్ట్ చేస్తుంది.",
             "english": f"Got it. I noted your interest in a restock loan for {item_name}. Our team will reach out soon.",
         }
     else:
         replies = {
             "tamil": f"சரி அண்ணா. {item_name} கடன் அறிவிப்பை இப்போதைக்கு நிறுத்திட்டேன். தேவைப்பட்டால் மீண்டும் சொல்லுங்க.",
-            "hindi": f"Theek hai bhai. {item_name} alert ko abhi skip kar diya. Zarurat ho to bata dena.",
-            "telugu": f"Sare anna. {item_name} alert ni ippatiki skip chesanu. Avsaram unte cheppandi.",
+            "hindi": f"ठीक है भाई. {item_name} अलर्ट को अभी स्किप कर दिया। जरूरत हो तो बताना।",
+            "telugu": f"సరే అన్నా. {item_name} అలర్ట్‌ని ఇప్పటికి స్కిప్ చేసాను. అవసరమైతే చెప్పండి.",
             "english": f"Okay. I dismissed the {item_name} loan prompt for now. Ask anytime if you want it again.",
         }
     return replies.get(language, replies["english"])
@@ -340,8 +337,8 @@ def build_working_capital_offer_text(language: str) -> str:
 def build_working_capital_offer_footer(language: str) -> str:
     footers = {
         "tamil": "கீழே உள்ள ஒரு தேர்வை அழுத்துங்கள்.",
-        "hindi": "Neeche ek option choose karo.",
-        "telugu": "Kinda option choose cheyandi.",
+        "hindi": "नीचे एक विकल्प चुनें।",
+        "telugu": "కింద ఒక ఆప్షన్ ఎంచుకోండి.",
         "english": "Choose an option below.",
     }
     return footers.get(language, footers["english"])
@@ -374,8 +371,8 @@ def build_working_capital_waitlist_reply(language: str) -> str:
 def build_working_capital_not_now_reply(language: str) -> str:
     replies = {
         "tamil": "சரி அண்ணா, இப்போதைக்கு இதை நிறுத்திட்டேன். பிறகு தேவையானால் சொல்லுங்க.",
-        "hindi": "Theek hai bhai, abhi skip kar diya. Loan chahiye ho to kabhi bhi bata dena.",
-        "telugu": "Sare anna, ippatiki skip chesanu. Loan kavali ante eppudaina cheppandi.",
+        "hindi": "ठीक है भाई, अभी स्किप कर दिया। लोन चाहिए हो तो कभी भी बताना।",
+        "telugu": "సరే అన్నా, ఇప్పటికి స్కిప్ చేసాను. లోన్ కావాలంటే ఎప్పుడైనా చెప్పండి.",
         "english": "Okay, I skipped it for now. Ask anytime if you want to check loan eligibility later.",
     }
     return replies.get(language, replies["english"])

@@ -58,6 +58,8 @@ def understand_message(text: str) -> MessageUnderstanding:
         return fallback
 
     try:
+        if groq_client is None:
+            raise RuntimeError("Groq client unavailable")
         response = groq_client.chat.completions.create(
             model=GROQ_MODEL,
             max_tokens=200,

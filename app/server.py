@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 
-from app.core.config import ALERTS_API_KEY, APP_TITLE, TEST_API_KEY, VERIFY_TOKEN, logger
+from app.core.config import ALERTS_API_KEY, APP_TITLE, STALE_MESSAGE_MAX_AGE_SECONDS, TEST_API_KEY, VERIFY_TOKEN, logger
 from app.services.alert_service import (
     LOAN_BUTTON_GET_PREFIX,
     LOAN_BUTTON_LATER_PREFIX,
@@ -23,8 +23,6 @@ from app.services.whatsapp_utils import is_safe_url, send_whatsapp_buttons, send
 from app.storage.database import init_db
 from app.storage.state_store import processed_store
 from app.utils.input_utils import sanitize_input
-
-STALE_MESSAGE_MAX_AGE_SECONDS = 600
 
 
 @asynccontextmanager
