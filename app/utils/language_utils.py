@@ -1,4 +1,6 @@
-from __future__ import annotations
+﻿from __future__ import annotations
+
+import re
 
 SUPPORTED_LANGUAGES = {"english", "tamil", "hindi", "telugu"}
 
@@ -39,9 +41,12 @@ def heuristic_detect_language(text: str) -> str:
         "enti", "emi", "entha",
     }
 
-    tamil_score = sum(1 for word in tamil_markers if word in lowered)
-    hindi_score = sum(1 for word in hindi_markers if word in lowered)
-    telugu_score = sum(1 for word in telugu_markers if word in lowered)
+    words = re.findall(r"[a-z]+", lowered)
+    word_set = set(words)
+
+    tamil_score = sum(1 for word in tamil_markers if word in word_set)
+    hindi_score = sum(1 for word in hindi_markers if word in word_set)
+    telugu_score = sum(1 for word in telugu_markers if word in word_set)
 
     best = max(tamil_score, hindi_score, telugu_score)
     if best == 0:
