@@ -54,8 +54,8 @@ class FormatterTests(unittest.TestCase):
 
     def test_build_confirmation_buttons_use_localized_labels(self):
         self.assertEqual(build_confirmation_buttons("tamil")[0]["title"], "உறுதி")
-        self.assertEqual(build_confirmation_buttons("hindi")[1]["title"], "Badlein")
-        self.assertEqual(build_confirmation_buttons("telugu")[0]["title"], "Nirdharinchu")
+        self.assertEqual(build_confirmation_buttons("hindi")[1]["title"], "बदलें")
+        self.assertEqual(build_confirmation_buttons("telugu")[0]["title"], "నిర్ధారించు")
 
     def test_low_stock_alert_builders_include_loan_cta(self):
         text = build_low_stock_alert_text(item_name="Rice", qty=5, unit="kg", language="english", estimated_days_remaining=1)
