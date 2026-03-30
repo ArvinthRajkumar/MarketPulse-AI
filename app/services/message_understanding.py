@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import json
 import re
@@ -69,11 +69,16 @@ def understand_message(text: str) -> MessageUnderstanding:
             ],
         )
         parsed = json.loads(response.choices[0].message.content)
-        spoken_language = normalize_language(parsed.get("spoken_language"), fallback_language)
         override = normalize_language(parsed.get("reply_language_override"))
         cleaned = (parsed.get("cleaned_message") or text).strip()
+
+        # Spoken language should follow the current message, not the previous conversation.
+        # We trust the local heuristic for that because it handles English, native scripts,
+        # and romanized Tamil/Telugu markers more predictably than the model.
+        spoken_language = fallback_language
+
         return MessageUnderstanding(
-            spoken_language=spoken_language or fallback_language,
+            spoken_language=spoken_language,
             reply_language_override=override,
             cleaned_message=cleaned or text.strip(),
         )
