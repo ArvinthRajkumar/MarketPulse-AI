@@ -11,7 +11,8 @@ from app.core.config import PHONE_NUMBER_ID, WHATSAPP_APP_SECRET, WHATSAPP_TOKEN
 
 def verify_webhook_signature(payload: bytes, signature: str) -> bool:
     if not WHATSAPP_APP_SECRET:
-        return True
+        logger.critical("WHATSAPP_APP_SECRET is not set — webhook signature verification is DISABLED. Set this in production.")
+        return False
     expected = "sha256=" + hmac.new(WHATSAPP_APP_SECRET.encode(), payload, hashlib.sha256).hexdigest()
     return hmac.compare_digest(signature, expected)
 
@@ -21,9 +22,9 @@ def is_safe_url(url: str) -> bool:
     if parsed.scheme not in ("http", "https"):
         return False
     hostname = (parsed.hostname or "").lower()
-    if hostname in ("localhost", "127.0.0.1", "0.0.0.0", "[::]", "[::1]"):
+    if hostname in ("localhost", "0.0.0.0", "[::]", "[::1]", "::1"):
         return False
-    if hostname.startswith(("169.254.", "10.", "192.168.", "172.")):
+    if hostname.startswith(("127.", "169.254.", "10.", "192.168.", "172.")):
         return False
     return True
 

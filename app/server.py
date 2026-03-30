@@ -44,7 +44,11 @@ app = FastAPI(title=APP_TITLE, lifespan=lifespan)
 @app.get("/webhook")
 def verify_webhook(request: Request):
     params = request.query_params
-    if params.get("hub.mode") == "subscribe" and params.get("hub.verify_token") == VERIFY_TOKEN:
+    if (
+        VERIFY_TOKEN
+        and params.get("hub.mode") == "subscribe"
+        and params.get("hub.verify_token") == VERIFY_TOKEN
+    ):
         logger.info("Webhook verified")
         return PlainTextResponse(params.get("hub.challenge"))
     raise HTTPException(status_code=403, detail="Verification failed")
@@ -182,15 +186,19 @@ def _is_stale_message(message_timestamp: int | None, max_age_seconds: int = STAL
 
 @app.post("/test")
 async def test_message(request: Request):
-    if TEST_API_KEY:
-        provided_key = request.headers.get("X-API-Key", "")
-        if not hmac.compare_digest(provided_key, TEST_API_KEY):
-            raise HTTPException(status_code=403, detail="Invalid API key")
+    if not TEST_API_KEY:
+        raise HTTPException(status_code=403, detail="Test endpoint is disabled")
+    provided_key = request.headers.get("X-API-Key", "")
+    if not hmac.compare_digest(provided_key, TEST_API_KEY):
+        raise HTTPException(status_code=403, detail="Invalid API key")
 
     body = await request.json()
     text = body.get("message", "")
     audio_url = body.get("audio_url", "")
-    from_number = body.get("from_number", "unknown")
+    raw_from = str(body.get("from_number", "")).strip()
+    if not raw_from or not raw_from.lstrip("+").isdigit() or not (7 <= len(raw_from.lstrip("+")) <= 15):
+        raise HTTPException(status_code=400, detail="from_number must be a valid phone number")
+    from_number = raw_from
 
     if audio_url:
         if not is_safe_url(audio_url):
@@ -218,10 +226,11 @@ async def test_message(request: Request):
 
 @app.post("/internal/low-stock-alerts")
 async def trigger_low_stock_alerts(request: Request):
-    if ALERTS_API_KEY:
-        provided_key = request.headers.get("X-API-Key", "")
-        if not hmac.compare_digest(provided_key, ALERTS_API_KEY):
-            raise HTTPException(status_code=403, detail="Invalid API key")
+    if not ALERTS_API_KEY:
+        raise HTTPException(status_code=403, detail="Internal endpoint is disabled")
+    provided_key = request.headers.get("X-API-Key", "")
+    if not hmac.compare_digest(provided_key, ALERTS_API_KEY):
+        raise HTTPException(status_code=403, detail="Invalid API key")
 
     body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
     store_id = body.get("store_id") if isinstance(body, dict) else None
