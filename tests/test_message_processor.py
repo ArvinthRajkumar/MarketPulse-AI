@@ -101,8 +101,8 @@ class MessageProcessorTests(unittest.TestCase):
         self.assertTrue(result["clarification_resolved"])
         self.assertTrue(result["needs_confirmation"])
         self.assertEqual(result["resolved_item"], "sprite")
-        self.assertEqual(result["confirmation_buttons"][0]["title"], "Pakka")
-        self.assertEqual(result["confirmation_buttons"][1]["title"], "Badlein")
+        self.assertEqual(result["confirmation_buttons"][0]["title"], "पक्का")
+        self.assertEqual(result["confirmation_buttons"][1]["title"], "बदलें")
         self.assertIn("user-2", pending_confirmation_store.data)
         self.assertNotIn("user-2", pending_store.data)
 
