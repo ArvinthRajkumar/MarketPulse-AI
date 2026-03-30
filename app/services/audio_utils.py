@@ -79,7 +79,7 @@ async def transcribe_audio_sarvam(audio_path: str) -> str | None:
                 return None
 
             transcript = resp.json().get("transcript", "").strip()
-            logger.info("Sarvam transcript: %s", transcript)
+            logger.info("Sarvam transcript received (%d chars)", len(transcript))
             return transcript or None
     except Exception as exc:
         logger.error("Sarvam transcription failed: %s", exc)
