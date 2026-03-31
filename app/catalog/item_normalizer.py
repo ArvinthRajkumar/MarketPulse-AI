@@ -2171,10 +2171,90 @@ ITEM_MAPPINGS = {
     "kaafee": "coffee", "tee": "tea",
     # Common items
     "sabbu": "bath_soap", "shampoo": "shampoo",
+
+    # ═══════════════════════════════════════════
+    # KANNADA VARIANTS
+    # ═══════════════════════════════════════════
+    # Grains
+    "akki": "rice", "godhi": "wheat_flour", "godhi hittu": "wheat_flour",
+    "akki hittu": "rice_flour", "avalakki": "poha", "rave": "rava",
+    "ragi hittu": "ragi_flour",
+    # Pulses
+    "togari bele": "toor_dal", "hesaru bele": "moong_dal",
+    "uddin bele": "urad_dal", "kadale bele": "chana_dal",
+    "kadale": "chickpea",
+    # Sugar, salt, jaggery
+    "sakkare": "sugar", "bella": "jaggery", "uppu": "salt",
+    # Oil
+    "enne": "sunflower_oil", "tengina enne": "coconut_oil",
+    "kadalekayi enne": "groundnut_oil", "sasive enne": "mustard_oil",
+    # Vegetables
+    "eerulli": "onion", "aloo gedde": "potato", "tamato": "tomato",
+    # Dairy
+    "haalu": "milk", "mosaru": "curd", "benne": "butter", "tuppa": "ghee",
+    # Spices
+    "arishina": "turmeric", "menasu": "pepper", "jirige": "cumin",
+    "sasive": "mustard_seeds", "mensina kayi pudi": "chili_powder",
+    # Beverages
+    "chaha": "tea", "kaafi": "coffee",
+    # Soap
+    "sabuunu": "bath_soap", "sabunu": "bath_soap",
 }
 
 # Build sorted keys list (longest first for substring matching)
 _SORTED_KEYS = sorted(ITEM_MAPPINGS.keys(), key=len, reverse=True)
+
+# Kannada display names (separate dict to avoid bloating ITEM_CATALOG entries)
+_KANNADA_DISPLAY: dict[str, str] = {
+    "wheat_flour": "ಗೋಧಿ ಹಿಟ್ಟು",
+    "rice": "ಅಕ್ಕಿ",
+    "rice_flour": "ಅಕ್ಕಿ ಹಿಟ್ಟು",
+    "rava": "ರವೆ",
+    "maida": "ಮೈದಾ",
+    "ragi_flour": "ರಾಗಿ ಹಿಟ್ಟು",
+    "poha": "ಅವಲಕ್ಕಿ",
+    "broken_wheat": "ಗೋಧಿ ರವೆ",
+    "toor_dal": "ತೊಗರಿ ಬೇಳೆ",
+    "moong_dal": "ಹೆಸರು ಬೇಳೆ",
+    "urad_dal": "ಉದ್ದಿನ ಬೇಳೆ",
+    "chana_dal": "ಕಡಲೆ ಬೇಳೆ",
+    "masoor_dal": "ಮಸೂರ ಬೇಳೆ",
+    "rajma": "ರಾಜ್ಮಾ",
+    "chickpea": "ಕಡಲೆ",
+    "sunflower_oil": "ಸೂರ್ಯಕಾಂತಿ ಎಣ್ಣೆ",
+    "coconut_oil": "ತೆಂಗಿನ ಎಣ್ಣೆ",
+    "groundnut_oil": "ಕಡಲೆಕಾಯಿ ಎಣ್ಣೆ",
+    "mustard_oil": "ಸಾಸಿವೆ ಎಣ್ಣೆ",
+    "sesame_oil": "ಎಳ್ಳಿನ ಎಣ್ಣೆ",
+    "sugar": "ಸಕ್ಕರೆ",
+    "jaggery": "ಬೆಲ್ಲ",
+    "salt": "ಉಪ್ಪು",
+    "onion": "ಈರುಳ್ಳಿ",
+    "potato": "ಆಲೂ ಗೆಡ್ಡೆ",
+    "tomato": "ಟೊಮ್ಯಾಟೊ",
+    "apple": "ಸೇಬು",
+    "milk": "ಹಾಲು",
+    "curd": "ಮೊಸರು",
+    "butter": "ಬೆಣ್ಣೆ",
+    "ghee": "ತುಪ್ಪ",
+    "paneer": "ಪನೀರ್",
+    "turmeric": "ಅರಿಶಿನ",
+    "chili_powder": "ಮೆಣಸಿನ ಕಾಯಿ ಪುಡಿ",
+    "pepper": "ಮೆಣಸು",
+    "cumin": "ಜೀರಿಗೆ",
+    "coriander_powder": "ಕೊತ್ತಂಬರಿ ಪುಡಿ",
+    "garam_masala": "ಗರಮ್ ಮಸಾಲೆ",
+    "mustard_seeds": "ಸಾಸಿವೆ",
+    "tea": "ಚಹಾ",
+    "coffee": "ಕಾಫಿ",
+    "bath_soap": "ಸಾಬೂನು",
+    "detergent": "ಬಟ್ಟೆ ತೊಳೆಯುವ ಪುಡಿ",
+    "shampoo": "ಶಾಂಪೂ",
+    "toothpaste": "ಹಲ್ಲಿನ ಪೇಸ್ಟ್",
+    "biscuit": "ಬಿಸ್ಕೆಟ್",
+    "chips": "ಚಿಪ್ಸ್",
+    "maggi": "ಮ್ಯಾಗಿ",
+}
 
 # Threshold constants
 CONFIDENT_SCORE = 80
@@ -2255,6 +2335,8 @@ def normalize_item(text: str) -> str | dict:
         first_english = ITEM_CATALOG.get(options[0], {}).get("display_english", options[0])
         first_telugu = ITEM_CATALOG.get(options[0], {}).get("display_telugu",
                        ITEM_CATALOG.get(options[0], {}).get("display_english", options[0]))
+        first_kannada = _KANNADA_DISPLAY.get(options[0],
+                        ITEM_CATALOG.get(options[0], {}).get("display_english", options[0]))
 
         options_text_telugu = "\n".join(
             f"{i}. {ITEM_CATALOG.get(o, {}).get('display_telugu', ITEM_CATALOG.get(o, {}).get('display_english', o))}"
@@ -2264,6 +2346,10 @@ def normalize_item(text: str) -> str | dict:
             f"{i}. {ITEM_CATALOG.get(o, {}).get('display_english', o)}"
             for i, o in enumerate(options, 1)
         )
+        options_text_kannada = "\n".join(
+            f"{i}. {_KANNADA_DISPLAY.get(o, ITEM_CATALOG.get(o, {}).get('display_english', o))}"
+            for i, o in enumerate(options, 1)
+        )
 
         return {
             "needs_clarification": True,
@@ -2271,6 +2357,7 @@ def normalize_item(text: str) -> str | dict:
             "question_tamil": f"நீங்கள் சொல்வது '{first_tamil}'-ஆ? நம்பர் சொல்லுங்க:\n{options_text_tamil}",
             "question_hindi": f"आप '{first_hindi}' बोल रहे हैं? नंबर बताइए:\n{options_text_hindi}",
             "question_telugu": f"మీరు చెప్పింది '{first_telugu}'-ఆ? నంబర్ చెప్పండి:\n{options_text_telugu}",
+            "question_kannada": f"ನೀವು ಹೇಳಿದ್ದು '{first_kannada}'-ಆ? ನಂಬರ್ ಹೇಳಿ:\n{options_text_kannada}",
             "question_english": f"Did you mean '{first_english}'? Reply with a number:\n{options_text_english}",
             "options": options,
         }
@@ -2346,16 +2433,21 @@ def get_item_info(item_id: str) -> dict:
 
 
 def get_display_name(item_id: str, lang: str = "tamil") -> str:
-    """Return display name in the given language (tamil/hindi/telugu/english).
-    Falls back to hindi → english → item_id for missing translations."""
+    """Return display name in the given language (tamil/hindi/telugu/kannada/english).
+    Falls back to english → item_id for missing translations."""
+    # Kannada: check dedicated display dict first, then fall back to english
+    if lang == "kannada":
+        return _KANNADA_DISPLAY.get(item_id) or (
+            ITEM_CATALOG.get(item_id, {}).get("display_english", item_id)
+        )
     info = ITEM_CATALOG.get(item_id)
     if info:
         name = info.get(f"display_{lang}")
         if name:
             return name
-        # Telugu fallback: try hindi, then english
+        # Telugu fallback: try english (not hindi — Telugu speakers don't necessarily know Hindi)
         if lang == "telugu":
-            return info.get("display_hindi", info.get("display_english", item_id))
+            return info.get("display_english", item_id)
         return info.get("display_english", item_id)
     return item_id
 

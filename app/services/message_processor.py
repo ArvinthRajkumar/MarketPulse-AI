@@ -94,6 +94,7 @@ def build_fallback_reply(text: str, reply_language: str) -> str:
             "tamil": "சரி அண்ணா, பதிவு பண்ணிட்டேன்!",
             "hindi": "ठीक है भाई, नोट कर लिया!",
             "telugu": "సరే అన్నా, నోట్ చేసాను!",
+            "kannada": "ಸರಿ ಅಣ್ಣ, ನೋಂದಾಯಿಸಿದ್ದೇನೆ!",
             "english": "Okay, noted!",
         }
         return fallback.get(reply_language, fallback["english"])
@@ -343,6 +344,7 @@ def process_business_message(text: str, from_number: str, input_type: str = "tex
             "tamil": "மன்னிக்கவும், இந்த கோரிக்கையை என்னால் புரிந்துகொள்ள முடியவில்லை.",
             "hindi": "माफ़ करें, यह समझ नहीं आया। स्टॉक अपडेट बताएं।",
             "telugu": "క్షమించండి, ఇది అర్థం కాలేదు. స్టాక్ అప్‌డేట్ చెప్పండి.",
+            "kannada": "ಕ್ಷಮಿಸಿ, ಇದು ಅರ್ಥವಾಗಲಿಲ್ಲ. ಸ್ಟಾಕ್ ಅಪ್‌ಡೇಟ್ ಕಳಿಸಿ.",
             "english": "Sorry, I didn't understand. Please send a stock update!",
         }
         return {
