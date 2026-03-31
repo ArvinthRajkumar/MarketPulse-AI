@@ -46,6 +46,17 @@ class MessageUnderstandingTests(unittest.TestCase):
         self.assertEqual(result.spoken_language, "tamil")
         self.assertEqual(result.reply_language, "tamil")
 
+    @patch("app.services.message_understanding.groq_client.chat.completions.create")
+    def test_kannada_script_detected_as_kannada(self, mock_create):
+        mock_create.return_value = _groq_response(
+            '{"spoken_language":"english","reply_language_override":null,"cleaned_message":"ಇಂದು ಅಕ್ಕಿ ತಂದೆ"}'
+        )
+
+        result = understand_message("ಇಂದು ಅಕ್ಕಿ ತಂದೆ")
+
+        self.assertEqual(result.spoken_language, "kannada")
+        self.assertEqual(result.reply_language, "kannada")
+
 
 if __name__ == "__main__":
     unittest.main()

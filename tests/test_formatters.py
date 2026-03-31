@@ -56,6 +56,8 @@ class FormatterTests(unittest.TestCase):
         self.assertEqual(build_confirmation_buttons("tamil")[0]["title"], "உறுதி")
         self.assertEqual(build_confirmation_buttons("hindi")[1]["title"], "बदलें")
         self.assertEqual(build_confirmation_buttons("telugu")[0]["title"], "నిర్ధారించు")
+        self.assertEqual(build_confirmation_buttons("kannada")[0]["title"], "ಖಚಿತ")
+        self.assertEqual(build_confirmation_buttons("kannada")[1]["title"], "ತಿದ್ದು")
 
     def test_low_stock_alert_builders_include_loan_cta(self):
         text = build_low_stock_alert_text(item_name="Rice", qty=5, unit="kg", language="english", estimated_days_remaining=1)
@@ -64,6 +66,12 @@ class FormatterTests(unittest.TestCase):
         buttons = build_low_stock_alert_buttons("english", "rice")
         self.assertEqual(buttons[0]["id"], "loan_offer:get:rice")
         self.assertEqual(buttons[1]["title"], "Later")
+
+    def test_format_inventory_response_uses_kannada_display_names(self):
+        items = [{"item_normalised": "rice", "status": "in_stock", "estimated_qty": 10, "qty_unit": "kg", "last_updated": None}]
+        response = format_inventory_response(items, "kannada")
+        self.assertIn("ಇನ್ವೆಂಟರಿ ಸಾರಾಂಶ", response)
+        self.assertIn("ಅಕ್ಕಿ", response)
 
     def test_working_capital_offer_builders_include_waitlist_flow(self):
         text = build_working_capital_offer_text("english")
