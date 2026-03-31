@@ -67,6 +67,29 @@ class FormatterTests(unittest.TestCase):
         self.assertEqual(buttons[0]["id"], "loan_offer:get:rice")
         self.assertEqual(buttons[1]["title"], "Later")
 
+    def test_format_inventory_response_uses_native_tamil_script_not_romanised(self):
+        # Items like "rice" used to display as Romanised "Arisi" instead of "அரிசி"
+        # Items like "apple" used to fall back to English "Apple"
+        items = [
+            {"item_normalised": "rice", "status": "in_stock", "estimated_qty": 50, "qty_unit": "kg", "last_updated": None},
+            {"item_normalised": "apple", "status": "in_stock", "estimated_qty": 20, "qty_unit": "kg", "last_updated": None},
+            {"item_normalised": "biscuit", "status": "unknown", "estimated_qty": None, "qty_unit": None, "last_updated": None},
+        ]
+        response = format_inventory_response(items, "tamil")
+        self.assertIn("அரிசி", response)          # native script, not "Arisi"
+        self.assertIn("ஆப்பிள்", response)        # native script, not "Apple"
+        self.assertIn("பிஸ்கட்", response)        # native script, not "Biscuit"
+        self.assertNotIn("Arisi", response)
+        self.assertNotIn("Apple", response)
+        self.assertNotIn("Biscuit", response)
+
+    def test_tamil_script_inputs_normalize_to_canonical_ids(self):
+        from app.catalog.item_normalizer import normalize_item
+        self.assertEqual(normalize_item("சேப்"), "apple")
+        self.assertEqual(normalize_item("அரிசி"), "rice")
+        self.assertEqual(normalize_item("வெங்காயம்"), "onion")
+        self.assertEqual(normalize_item("சர்க்கரை"), "sugar")
+
     def test_format_inventory_response_uses_kannada_display_names(self):
         items = [{"item_normalised": "rice", "status": "in_stock", "estimated_qty": 10, "qty_unit": "kg", "last_updated": None}]
         response = format_inventory_response(items, "kannada")

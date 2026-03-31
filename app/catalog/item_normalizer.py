@@ -2173,6 +2173,33 @@ ITEM_MAPPINGS = {
     "sabbu": "bath_soap", "shampoo": "shampoo",
 
     # ═══════════════════════════════════════════
+    # TAMIL SCRIPT VARIANTS (from Sarvam STT or native-script input)
+    # ═══════════════════════════════════════════
+    "அரிசி": "rice", "கோதுமை மாவு": "wheat_flour", "கோதுமை": "wheat_flour",
+    "ரவை": "rava", "மைதா": "maida", "ராகி மாவு": "ragi_flour",
+    "அவல்": "poha", "அரிசி மாவு": "rice_flour",
+    "துவரம் பருப்பு": "toor_dal", "துவரை": "toor_dal",
+    "உளுந்தம் பருப்பு": "urad_dal", "உளுந்து": "urad_dal",
+    "பயத்தம் பருப்பு": "moong_dal", "பயறு": "moong_dal",
+    "கடலை பருப்பு": "chana_dal",
+    "கொண்டைக்கடலை": "chickpea",
+    "சர்க்கரை": "sugar", "வெல்லம்": "jaggery", "உப்பு": "salt",
+    "எண்ணெய்": "sunflower_oil", "சூரியகாந்தி எண்ணெய்": "sunflower_oil",
+    "தேங்காய் எண்ணெய்": "coconut_oil", "நல்லெண்ணெய்": "sesame_oil",
+    "நிலக்கடலை எண்ணெய்": "groundnut_oil", "கடுகு எண்ணெய்": "mustard_oil",
+    "பால்": "milk", "தயிர்": "curd", "வெண்ணெய்": "butter",
+    "நெய்": "ghee", "பன்னீர்": "paneer",
+    "வெங்காயம்": "onion", "உருளைக்கிழங்கு": "potato",
+    "தக்காளி": "tomato", "ஆப்பிள்": "apple", "சேப்": "apple", "சேப்பிள்": "apple",
+    "மஞ்சள்": "turmeric", "மிளகாய் பொடி": "chili_powder",
+    "மிளகு": "pepper", "சீரகம்": "cumin", "கடுகு": "mustard_seeds",
+    "மல்லி பொடி": "coriander_powder",
+    "தேயிலை": "tea", "தேநீர்": "tea", "காபி": "coffee",
+    "குளியல் சோப்பு": "bath_soap", "சோப்பு": "bath_soap",
+    "வாஷிங் பவுடர்": "detergent", "பல் பேஸ்ட்": "toothpaste",
+    "பிஸ்கட்": "biscuit", "சிப்ஸ்": "chips",
+
+    # ═══════════════════════════════════════════
     # KANNADA VARIANTS
     # ═══════════════════════════════════════════
     # Grains
@@ -2203,6 +2230,105 @@ ITEM_MAPPINGS = {
 
 # Build sorted keys list (longest first for substring matching)
 _SORTED_KEYS = sorted(ITEM_MAPPINGS.keys(), key=len, reverse=True)
+
+# Tamil script display names (native script — overrides Romanised display_tamil in ITEM_CATALOG)
+_TAMIL_SCRIPT_DISPLAY: dict[str, str] = {
+    # Grains & flour
+    "wheat_flour": "கோதுமை மாவு",
+    "aashirvaad_atta": "ஆசீர்வாத் ஆட்டா",
+    "pillsbury_atta": "பில்ஸ்பரி ஆட்டா",
+    "annapurna_atta": "அன்னபூர்ணா ஆட்டா",
+    "nature_fresh_atta": "நேச்சர் ஃப்ரெஷ் ஆட்டா",
+    "fortune_atta": "ஃபார்ச்சூன் ஆட்டா",
+    "rajdhani_atta": "ராஜ்தானி ஆட்டா",
+    "shakti_bhog_atta": "சக்தி போக் ஆட்டா",
+    "rice": "அரிசி",
+    "india_gate_rice": "இந்தியா கேட் அரிசி",
+    "daawat_rice": "தாவத் அரிசி",
+    "rice_flour": "அரிசி மாவு",
+    "rava": "ரவை",
+    "maida": "மைதா மாவு",
+    "ragi_flour": "ராகி மாவு",
+    "poha": "அவல்",
+    "broken_wheat": "கோதுமை ரவை",
+    # Pulses
+    "toor_dal": "துவரம் பருப்பு",
+    "urad_dal": "உளுந்தம் பருப்பு",
+    "moong_dal": "பயத்தம் பருப்பு",
+    "chana_dal": "கடலை பருப்பு",
+    "masoor_dal": "மசூர் பருப்பு",
+    "rajma": "ராஜ்மா",
+    "chickpea": "கொண்டைக்கடலை",
+    "tata_sampann_dal": "டாடா சம்பன் பருப்பு",
+    # Oil
+    "sunflower_oil": "சூரியகாந்தி எண்ணெய்",
+    "coconut_oil": "தேங்காய் எண்ணெய்",
+    "groundnut_oil": "நிலக்கடலை எண்ணெய்",
+    "mustard_oil": "கடுகு எண்ணெய்",
+    "sesame_oil": "நல்லெண்ணெய்",
+    "palm_oil": "பனை எண்ணெய்",
+    "fortune_oil": "ஃபார்ச்சூன் எண்ணெய்",
+    "saffola_oil": "சஃபோலா எண்ணெய்",
+    "sundrop_oil": "சன்டிராப் எண்ணெய்",
+    "idhayam_oil": "இதயம் நல்லெண்ணெய்",
+    "goldwinner_oil": "கோல்ட் வின்னர் எண்ணெய்",
+    "kaleesuwari_oil": "களீஸ்வரி எண்ணெய்",
+    # Sugar, salt & condiments
+    "sugar": "சர்க்கரை",
+    "jaggery": "வெல்லம்",
+    "salt": "உப்பு",
+    "tata_salt": "டாடா உப்பு",
+    "captain_cook_salt": "கேப்டன் குக் உப்பு",
+    "annapurna_salt": "அன்னபூர்ணா உப்பு",
+    # Dairy
+    "milk": "பால்",
+    "curd": "தயிர்",
+    "butter": "வெண்ணெய்",
+    "ghee": "நெய்",
+    "paneer": "பன்னீர்",
+    "amul_butter": "அமுல் வெண்ணெய்",
+    "amul_ghee": "அமுல் நெய்",
+    "amul_milk": "அமுல் பால்",
+    "amul_curd": "அமுல் தயிர்",
+    "aavin_milk": "ஆவின் பால்",
+    "nandini_milk": "நந்தினி பால்",
+    # Vegetables & fruits
+    "onion": "வெங்காயம்",
+    "potato": "உருளைக்கிழங்கு",
+    "tomato": "தக்காளி",
+    "apple": "ஆப்பிள்",
+    # Spices
+    "turmeric": "மஞ்சள்",
+    "chili_powder": "மிளகாய் பொடி",
+    "pepper": "மிளகு",
+    "cumin": "சீரகம்",
+    "coriander_powder": "மல்லி பொடி",
+    "garam_masala": "கரம் மசாலா",
+    "mustard_seeds": "கடுகு",
+    "sakthi_masala": "சக்தி மசாலா",
+    "aachi_masala": "ஆச்சி மசாலா",
+    # Biscuits
+    "parle_g_biscuit": "பார்லே ஜி",
+    "marie_biscuit": "மேரி பிஸ்கட்",
+    "britannia_good_day": "குட் டே",
+    "biscuit": "பிஸ்கட்",
+    # Beverages
+    "tea": "தேயிலை",
+    "coffee": "காபி",
+    "bru_coffee": "ப்ரூ காபி",
+    "horlicks": "ஹார்லிக்ஸ்",
+    "boost": "பூஸ்ட்",
+    "bournvita": "போர்ன்விட்டா",
+    # Personal care
+    "bath_soap": "குளியல் சோப்பு",
+    "detergent": "வாஷிங் பவுடர்",
+    "shampoo": "ஷாம்பு",
+    "toothpaste": "பல் பேஸ்ட்",
+    # Snacks & others
+    "chips": "சிப்ஸ்",
+    "maggi": "மேகி நூடுல்ஸ்",
+    "maggi_masala": "மேகி மசாலா நூடுல்ஸ்",
+}
 
 # Kannada display names (separate dict to avoid bloating ITEM_CATALOG entries)
 _KANNADA_DISPLAY: dict[str, str] = {
@@ -2435,6 +2561,12 @@ def get_item_info(item_id: str) -> dict:
 def get_display_name(item_id: str, lang: str = "tamil") -> str:
     """Return display name in the given language (tamil/hindi/telugu/kannada/english).
     Falls back to english → item_id for missing translations."""
+    # Tamil: check native-script dict first, then fall back to ITEM_CATALOG display_tamil
+    if lang == "tamil":
+        return _TAMIL_SCRIPT_DISPLAY.get(item_id) or (
+            ITEM_CATALOG.get(item_id, {}).get("display_tamil")
+            or ITEM_CATALOG.get(item_id, {}).get("display_english", item_id)
+        )
     # Kannada: check dedicated display dict first, then fall back to english
     if lang == "kannada":
         return _KANNADA_DISPLAY.get(item_id) or (
