@@ -53,6 +53,7 @@ def init_db():
             _create_pending_confirmations_table(cur)
             _create_processed_messages_table(cur)
             _create_loan_consent_clicks_table(cur)
+            _create_rate_limit_table(cur)
             _create_indexes(cur)
 
             if _table_exists(cur, "events_legacy"):
@@ -889,6 +890,89 @@ def query_loan_consent_clicks(store_id: str) -> list[dict[str, Any]]:
             return cur.fetchall()
     finally:
         conn.close()
+
+def _create_rate_limit_table(cur):
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS rate_limit_log (
+            id BIGSERIAL PRIMARY KEY,
+            phone_number TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_rate_limit_phone_time
+            ON rate_limit_log (phone_number, created_at);
+    """)
+
+
+def check_and_increment_rate_limit(phone_number: str, max_requests: int, window_seconds: int) -> bool:
+    """Return True if the request is allowed (under limit), False if rate-limited.
+    Fails open on DB error so a transient outage never blocks all messages."""
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            now = datetime.now(timezone.utc)
+            cutoff = now - timedelta(seconds=window_seconds)
+            # Insert current request first
+            cur.execute(
+                "INSERT INTO rate_limit_log (phone_number, created_at) VALUES (%s, %s)",
+                (phone_number, now),
+            )
+            # Count requests in the window (including the one just inserted)
+            cur.execute(
+                "SELECT COUNT(*) AS cnt FROM rate_limit_log WHERE phone_number = %s AND created_at >= %s",
+                (phone_number, cutoff),
+            )
+            count = cur.fetchone()["cnt"]
+            # Prune old rows for this phone to keep the table lean
+            cur.execute(
+                "DELETE FROM rate_limit_log WHERE phone_number = %s AND created_at < %s",
+                (phone_number, cutoff),
+            )
+        conn.commit()
+        return count <= max_requests
+    except Exception as exc:
+        import logging
+        logging.getLogger("marketpulse").error("Rate limit DB error (failing open): %s", exc)
+        return True  # Fail open — better to allow than to block all traffic
+    finally:
+        conn.close()
+
+
+def query_item_daily_sales(store_id: str, item_id: str, days_back: int = 90) -> list[dict]:
+    """Return list of {ds: date-str, y: float} for Prophet / stats forecasting."""
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cutoff = datetime.now(timezone.utc) - timedelta(days=days_back)
+            cur.execute(
+                """
+                SELECT
+                    (created_at AT TIME ZONE 'Asia/Kolkata')::date AS sale_date,
+                    SUM(
+                        CASE
+                            WHEN (item->>'quantity') ~ '^[0-9]+(\\.[0-9]+)?$'
+                            THEN (item->>'quantity')::float
+                            ELSE 0
+                        END
+                    ) AS total_qty
+                FROM events,
+                     jsonb_array_elements(extracted_data->'items') AS item
+                WHERE store_id = %s
+                  AND event_type = 'sale'
+                  AND created_at >= %s
+                  AND (
+                        item->>'canonical_id' = %s
+                     OR item->>'item_normalised' = %s
+                     OR item->>'name' = %s
+                  )
+                GROUP BY 1
+                ORDER BY 1
+                """,
+                (store_id, cutoff, item_id, item_id, item_id),
+            )
+            return [{"ds": str(row["sale_date"]), "y": float(row["total_qty"])} for row in cur.fetchall()]
+    finally:
+        conn.close()
+
 
 def _json_dumps(value: dict[str, Any] | None) -> str:
     return json.dumps(value or {}, ensure_ascii=False)
