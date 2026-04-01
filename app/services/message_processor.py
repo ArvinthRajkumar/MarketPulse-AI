@@ -427,6 +427,21 @@ def process_business_message(text: str, from_number: str, input_type: str = "tex
     if event_type == "compound":
         return _handle_compound_message(text, from_number, input_type, reply_language, input_language)
 
+    # For unknown/out-of-scope messages, skip extraction entirely.
+    # TEST_EXTRACT_PROMPT gives Groq too much freedom and causes hallucinated replies
+    # (e.g. promising to arrange money). build_fallback_reply uses SYSTEM_PROMPT which
+    # now has hard limits on what the bot can and cannot promise.
+    if event_type == "unknown":
+        return {
+            "from_number": from_number,
+            "message": text,
+            "input_type": input_type,
+            "language": reply_language,
+            "ai_reply": build_fallback_reply(cleaned_message, reply_language),
+            "event_type": "unknown",
+            "extracted_data": {},
+        }
+
     try:
         if groq_client is None:
             raise RuntimeError("Groq client unavailable")

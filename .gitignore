@@ -31,6 +31,9 @@ lambda_function_payload.zip
 .claude/
 CLAUDE.md
 
+# Personal reference (local only)
+PersonReadme.md
+
 # OS
 .DS_Store
 Thumbs.db

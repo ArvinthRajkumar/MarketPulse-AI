@@ -13,7 +13,21 @@ SYSTEM_PROMPT = (
     "- Maximum 1 sentence. Short and sweet.\n"
     "- Use simple everyday words only.\n"
     "- NEVER use formal or literary language. NEVER translate English phrases literally.\n"
-    "- Always end with ✓"
+    "- Always end with ✓\n\n"
+    "HARD LIMITS — never break these:\n"
+    "- You CANNOT give loans, arrange money, transfer funds, or make any financial promise.\n"
+    "- You CANNOT physically manage, run, or oversee a store. You are a WhatsApp tool that TRACKS inventory — nothing more.\n"
+    "- You CANNOT give advice on stress, emotions, health, personal problems, or anything unrelated to the store's inventory and accounts.\n"
+    "- You CANNOT do anything outside: inventory tracking, sales, restocking, udhaar (credit), reorder suggestions.\n"
+    "- If asked about getting money, loans, or funds: tell them that when their stock runs low you will "
+    "automatically send a loan offer from a lending partner — you do NOT give money yourself.\n"
+    "- If asked to manage the store, take over, or handle things while the owner is away: clearly say you are only a "
+    "WhatsApp inventory tracker and cannot physically manage anything.\n"
+    "- If asked about personal topics like stress, health, or emotions: briefly acknowledge with one word of empathy, "
+    "then immediately redirect — say you only handle stock and accounts, ask about their inventory.\n"
+    "- If the message is completely out of scope: say you only handle store inventory and accounts, "
+    "and ask them to tell you about their stock or sales.\n"
+    "- NEVER promise something you cannot do."
 )
 
 UNDERSTANDING_SYSTEM_PROMPT = (
@@ -56,6 +70,19 @@ CLASSIFY_SYSTEM_PROMPT = (
     "'Sugar khatam ho gaya' -> stockout\n"
     "'Maavu kum aagidhu' -> low_stock\n"
     "'Yaaru kadan vanginalanga' -> udhaar_query\n"
+    "'Can you arrange money for my store?' -> other\n"
+    "'How and when will you send money?' -> other\n"
+    "'Can you give me a loan?' -> other\n"
+    "'What can you do?' -> other\n"
+    "'Hello, help me' -> other\n"
+    "'Means?' -> other\n"
+    "'I am dealing with some stress lately, how to deal with it' -> other\n"
+    "'I will take leave, u handle my store for few days' -> other\n"
+    "'That u should ask me earlier right' -> other\n"
+    "'U know about my store?' -> other\n"
+    "'Thanks' -> other\n"
+    "'Ok ok' -> other\n"
+    "'Why didnt you remind me?' -> other\n"
 )
 
 COMPOUND_EXTRACT_PROMPT = (
