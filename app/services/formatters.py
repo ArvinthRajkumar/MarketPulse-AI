@@ -403,3 +403,50 @@ def build_working_capital_not_now_reply(language: str) -> str:
         "english": "Okay, I skipped it for now. Ask anytime if you want to check loan eligibility later.",
     }
     return replies.get(language, replies["english"])
+
+
+def format_reorder_suggestions(suggestions: list[dict], language: str) -> str:
+    if not suggestions:
+        empty = {
+            "tamil": "அண்ணா, இப்போ எல்லா சரக்கும் போதுமான அளவு இருக்கு. ஆர்டர் ஏதும் வேண்டாம்!",
+            "hindi": "भाई, अभी सब स्टॉक ठीक है। कुछ ऑर्डर करने की जरूरत नहीं!",
+            "telugu": "అన్నా, ఇప్పుడు అన్ని స్టాక్ బాగా ఉంది. ఆర్డర్ అవసరం లేదు!",
+            "kannada": "ಅಣ್ಣ, ಈಗ ಎಲ್ಲಾ ಸ್ಟಾಕ್ ಸರಿಯಾಗಿದೆ. ಆರ್ಡರ್ ಅಗತ್ಯವಿಲ್ಲ!",
+            "english": "All stock levels are fine. Nothing needs to be ordered right now!",
+        }
+        return empty.get(language, empty["english"])
+
+    headers = {
+        "tamil": "ಈ வಾರ ಆர்டர் பண்ணுங்க:",
+        "hindi": "इस हफ्ते यह ऑर्डर करें:",
+        "telugu": "ఈ వారం ఆర్డర్ చేయండి:",
+        "kannada": "ಈ ವಾರ ಆರ್ಡರ್ ಮಾಡಿ:",
+        "english": "Order these this week:",
+    }
+    # Fix: use correct Tamil header
+    headers["tamil"] = "இந்த வாரம் ஆர்டர் பண்ணுங்க:"
+
+    unit_labels = {
+        "tamil": "தேவை",
+        "hindi": "चाहिए",
+        "telugu": "కావాలి",
+        "kannada": "ಬೇಕು",
+        "english": "needed",
+    }
+    lines = [headers.get(language, headers["english"])]
+    for s in suggestions:
+        name = resolve_inventory_display_name(s["item_id"], language)
+        qty_str = _format_qty(s["reorder_qty"], s.get("qty_unit"))
+        unit_label = unit_labels.get(language, unit_labels["english"])
+        lines.append(f"- {name}: {qty_str} {unit_label}")
+
+    footer = {
+        "tamil": f"மொத்தம் {len(suggestions)} பொருட்கள்",
+        "hindi": f"कुल {len(suggestions)} आइटम",
+        "telugu": f"మొత్తం {len(suggestions)} వస్తువులు",
+        "kannada": f"ಒಟ್ಟು {len(suggestions)} ವಸ್ತುಗಳು",
+        "english": f"Total {len(suggestions)} items",
+    }
+    lines.append("")
+    lines.append(footer.get(language, footer["english"]))
+    return "\n".join(lines)

@@ -5,6 +5,7 @@ import json
 from app.catalog.item_normalizer import get_brand_owner, get_category, get_display_name, normalize_item, resolve_clarification
 from app.core.config import GROQ_MODEL, groq_client, logger
 from app.core.prompts import CLASSIFY_SYSTEM_PROMPT, COMPOUND_EXTRACT_PROMPT, TEST_EXTRACT_PROMPT, get_reply_system_prompt
+from app.services.forecast_service import get_reorder_suggestions
 from app.services.formatters import (
     build_confirmation_buttons,
     build_confirmation_edit_reply,
@@ -14,6 +15,7 @@ from app.services.formatters import (
     build_missing_confirmation_reply,
     build_resolution_reply,
     format_inventory_response,
+    format_reorder_suggestions,
     format_udhaar_response,
     get_clarification_question,
 )
@@ -34,6 +36,7 @@ EVENT_TYPES = {
     "supplier_info",
     "stock_query",
     "udhaar_query",
+    "reorder_suggest",
     "compound",
     "unknown",
 }
@@ -101,7 +104,12 @@ def build_fallback_reply(text: str, reply_language: str) -> str:
 
 
 def handle_query(event_type: str, from_number: str, text: str, language: str, input_type: str = "text") -> dict:
-    reply = format_inventory_response(query_inventory(from_number), language) if event_type == "stock_query" else format_udhaar_response(query_udhaar(from_number), language)
+    if event_type == "stock_query":
+        reply = format_inventory_response(query_inventory(from_number), language)
+    elif event_type == "reorder_suggest":
+        reply = format_reorder_suggestions(get_reorder_suggestions(from_number), language)
+    else:
+        reply = format_udhaar_response(query_udhaar(from_number), language)
     return {
         "from_number": from_number,
         "message": text,
@@ -413,7 +421,7 @@ def process_business_message(text: str, from_number: str, input_type: str = "tex
         logger.error("Groq classify error: %s", exc)
         event_type = "unknown"
 
-    if event_type in {"stock_query", "udhaar_query"}:
+    if event_type in {"stock_query", "udhaar_query", "reorder_suggest"}:
         return handle_query(event_type, from_number, text, reply_language, input_type)
 
     if event_type == "compound":

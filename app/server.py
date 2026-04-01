@@ -7,6 +7,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 
 from app.core.config import ALERTS_API_KEY, APP_TITLE, STALE_MESSAGE_MAX_AGE_SECONDS, TEST_API_KEY, VERIFY_TOKEN, logger
+from app.middleware.rate_limiter import is_rate_limited
 from app.services.alert_service import (
     LOAN_BUTTON_GET_PREFIX,
     LOAN_BUTTON_LATER_PREFIX,
@@ -17,12 +18,12 @@ from app.services.alert_service import (
     send_low_stock_alerts,
     send_working_capital_offer,
 )
-from app.services.audio_utils import AUDIO_FALLBACK, cleanup_audio, download_audio_from_url, download_whatsapp_audio, transcribe_audio_sarvam
+from app.services.audio_utils import AUDIO_FALLBACK, cleanup_audio, download_audio_from_url, download_whatsapp_audio, synthesize_speech_sarvam, transcribe_audio_sarvam
 from app.services.message_processor import BUTTON_CONFIRM_ID, BUTTON_EDIT_ID, cancel_pending_event, confirm_pending_event, process_business_message
-from app.services.whatsapp_utils import is_safe_url, send_whatsapp_buttons, send_whatsapp_message, verify_webhook_signature
+from app.services.whatsapp_utils import is_safe_url, send_whatsapp_audio, send_whatsapp_buttons, send_whatsapp_message, verify_webhook_signature
 from app.storage.database import init_db
 from app.storage.state_store import processed_store
-from app.utils.input_utils import sanitize_input
+from app.utils.input_utils import sanitize_input, sanitize_output
 
 
 @asynccontextmanager
@@ -80,7 +81,13 @@ async def receive_message(request: Request):
         logger.info("Skipping duplicate WhatsApp delivery for message_id=%s", message_id)
         return {"status": "ok", "deduplicated": True}
 
+    if is_rate_limited(from_number):
+        await _send_best_effort(from_number, "சற்று நேரம் கழித்து மீண்டும் முயற்சிக்கவும்.")
+        processed_store.mark_processed(message_id)
+        return {"status": "ok", "rate_limited": True}
+
     processing_completed = False
+    is_voice_input = False
     try:
         trigger_low_stock_scan_store_id = None
         trigger_working_capital_offer_store_id = None
@@ -128,6 +135,7 @@ async def receive_message(request: Request):
 
             transcript = sanitize_input(transcript)
             logger.info("Voice transcript from %s (%d chars)", from_number, len(transcript))
+            is_voice_input = True
             result = process_business_message(transcript, from_number, input_type="voice")
         else:
             processed_store.mark_processed(message_id)
@@ -138,7 +146,13 @@ async def receive_message(request: Request):
             await _send_buttons(from_number, result["confirmation_text"], result["confirmation_buttons"], footer=result.get("confirmation_footer"))
         else:
             reply = result.get("clarification_question") if result.get("needs_clarification") else result.get("ai_reply")
-            await _send_best_effort(from_number, reply)
+            reply = sanitize_output(reply)
+            if is_voice_input:
+                tts_sent = await _send_voice_reply(from_number, reply, result.get("language", "tamil"))
+                if not tts_sent:
+                    await _send_best_effort(from_number, reply)
+            else:
+                await _send_best_effort(from_number, reply)
             if trigger_low_stock_scan_store_id:
                 await send_low_stock_alerts(trigger_low_stock_scan_store_id)
             if trigger_working_capital_offer_store_id:
@@ -166,6 +180,18 @@ async def _send_buttons(to: str, text: str, buttons: list[dict[str, str]], foote
         logger.error("WhatsApp interactive send error: %s", exc)
         fallback_text = f"{text}\n\nReply with CONFIRM or EDIT."
         await _send_best_effort(to, fallback_text)
+
+
+async def _send_voice_reply(to: str, text: str, language: str) -> bool:
+    """Synthesize TTS and send as WhatsApp audio. Returns True on success, False to fall back to text."""
+    try:
+        audio_bytes = await synthesize_speech_sarvam(text, language)
+        if not audio_bytes:
+            return False
+        return await send_whatsapp_audio(to, audio_bytes)
+    except Exception as exc:
+        logger.error("TTS voice reply failed for %s: %s", to, exc)
+        return False
 
 
 def _parse_message_timestamp(timestamp_value) -> int | None:
