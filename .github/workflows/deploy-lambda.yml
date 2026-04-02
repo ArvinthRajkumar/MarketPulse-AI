@@ -1,4 +1,4 @@
-name: Deploy Lambda
+﻿name: Deploy Lambda
 
 on:
   push:
@@ -12,7 +12,9 @@ jobs:
     env:
       GROQ_API_KEY: test-key
       DATABASE_URL: postgresql://test:test@localhost:5432/test
-      VERIFY_TOKEN: ${{ secrets.VERIFY_TOKEN }}
+      VERIFY_TOKEN: test-verify-token
+      TEST_API_KEY: test-api-key
+      ALERTS_API_KEY: test-alerts-key
 
     steps:
       - name: Checkout repository
@@ -23,6 +25,9 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Set up SAM CLI
+        uses: aws-actions/setup-sam@v2
+
       - name: Install dependencies for tests
         run: |
           python -m pip install --upgrade pip
@@ -31,15 +36,6 @@ jobs:
       - name: Run tests
         run: python -m unittest discover -s tests -v
 
-      - name: Build Lambda package
-        run: |
-          mkdir -p package
-          pip install -r requirements.txt -t package
-          cp -r app package/app
-          cp main.py lambda_handler.py package/
-          cd package
-          zip -r ../lambda_function_payload.zip .
-
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4.1.0
         with:
@@ -47,10 +43,27 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ secrets.AWS_REGION }}
 
-      - name: Deploy to Lambda
+      - name: Build SAM application
+        run: sam build
+
+      - name: Deploy stack
         run: |
-          aws lambda update-function-code \
-            --function-name "${{ secrets.AWS_LAMBDA_FUNCTION_NAME }}" \
-            --zip-file fileb://lambda_function_payload.zip
-          aws lambda wait function-updated-v2 \
-            --function-name "${{ secrets.AWS_LAMBDA_FUNCTION_NAME }}"
+          sam deploy \
+            --stack-name marketpulse-ai \
+            --resolve-s3 \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset \
+            --capabilities CAPABILITY_IAM \
+            --region "${{ secrets.AWS_REGION }}" \
+            --parameter-overrides \
+              GroqApiKey="${{ secrets.GROQ_API_KEY }}" \
+              WhatsAppToken="${{ secrets.WHATSAPP_TOKEN }}" \
+              WhatsAppPhoneNumberId="${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}" \
+              VerifyToken="${{ secrets.VERIFY_TOKEN }}" \
+              DatabaseUrl="${{ secrets.DATABASE_URL }}" \
+              TestApiKey="${{ secrets.TEST_API_KEY }}" \
+              SarvamApiKey="${{ secrets.SARVAM_API_KEY }}" \
+              AlertsApiKey="${{ secrets.ALERTS_API_KEY }}" \
+              RestockLoanAmount="${{ secrets.RESTOCK_LOAN_AMOUNT || '10000' }}" \
+              WorkingCapitalLoanAmount="${{ secrets.WORKING_CAPITAL_LOAN_AMOUNT || '50000' }}" \
+              LoanWaitlistUrl="${{ secrets.LOAN_WAITLIST_URL || 'https://marketpulse.example.com/consent-waitlist' }}"
