@@ -38,10 +38,10 @@ def _format_qty(qty, unit) -> str:
 
 def inventory_status_emoji(status: str) -> str:
     if status == "stockout":
-        return "Red"
+        return "\U0001f534"
     if status == "low_stock":
-        return "Yellow"
-    return "Green"
+        return "\U0001f7e1"
+    return "\U0001f7e2"
 
 
 def inventory_updated_label(last, language: str) -> str:
@@ -56,7 +56,7 @@ def inventory_updated_label(last, language: str) -> str:
         "tamil": f"கடைசியாக புதுப்பித்தது: {timestamp}",
         "hindi": f"आखिरी अपडेट: {timestamp}",
         "telugu": f"చివరి నవీకరణ: {timestamp}",
-        "kannada": f"ಕೊನೆಯ ಅಪ್‌ಡೇಟ್: {timestamp}",
+        "kannada": f"ಕೊನೆಯ ನವೀಕರಣ: {timestamp}",
         "english": f"Last updated: {timestamp}",
     }
     return labels.get(language, labels["english"])
@@ -97,7 +97,7 @@ def format_inventory_response(items: list[dict], language: str) -> str:
         "stockout": {"tamil": "ஸ்டாக் இல்லை", "hindi": "स्टॉक खत्म", "telugu": "స్టాక్ అయిపోయింది", "kannada": "ಸ್ಟಾಕ್ ಖಾಲಿಯಾಗಿದೆ", "english": "Out of stock"},
         "low_stock": {"tamil": "ஸ்டாக் குறைவு", "hindi": "कम स्टॉक", "telugu": "తక్కువ స్టాక్", "kannada": "ಕಡಿಮೆ ಸ್ಟಾಕ್", "english": "Low stock"},
         "in_stock": {"tamil": "கையிருப்பில் உள்ளது", "hindi": "स्टॉक में है", "telugu": "స్టాక్ ఉంది", "kannada": "ಸ್ಟಾಕ್ ಇದೆ", "english": "In stock"},
-        "unknown": {"tamil": "அளவு தெளிவில்லை", "hindi": "मात्रा अज्ञात", "telugu": "పరిమాణం తెలియదు", "kannada": "ಪ್ರಮಾಣ ತಿಳಿಯದು", "english": "Unclear quantity"},
+        "unknown": {"tamil": "அளவு தெரியாது", "hindi": "मात्रा अज्ञात", "telugu": "పరిమాణం తెలియదు", "kannada": "ಪ್ರಮಾಣ ತಿಳಿಯದು", "english": "Unclear quantity"},
     }
     total_labels = {
         "tamil": f"மொத்த பொருட்கள்: {len(items)}",
@@ -172,7 +172,7 @@ def build_confirmation_text(*, event_type: str, extracted_data: dict, language: 
         "udhaar_collected": {"tamil": "கடன் வசூல்", "hindi": "उधार वसूल", "telugu": "అప్పు వసూలు", "kannada": "ಸಾಲ ವಸೂಲು", "default": "Udhaar collected"},
         "traffic_signal": {"tamil": "கடை குறிப்பு", "hindi": "दुकान नोट", "telugu": "షాప్ నోట్", "kannada": "ಅಂಗಡಿ ನೋಟ್", "default": "Traffic note"},
         "supplier_info": {"tamil": "சப்ளையர் தகவல்", "hindi": "सप्लायर जानकारी", "telugu": "సప్లయర్ సమాచారం", "kannada": "ಸಪ್ಲಯರ್ ಮಾಹಿತಿ", "default": "Supplier info"},
-        "unknown": {"tamil": "பதிவு", "hindi": "एंट्री", "telugu": "ఎంట్రీ", "kannada": "ಎಂಟ್ರಿ", "default": "Entry"},
+        "unknown": {"tamil": "பதிவு", "hindi": "एंट्री", "telugu": "నమోదు", "kannada": "ನಮೂದು", "default": "Entry"},
     }
     type_prefixes = {"tamil": "வகை", "hindi": "प्रकार", "telugu": "రకం", "kannada": "ವಿಧ", "english": "Type"}
     party_labels = {"tamil": "பெயர்", "hindi": "पार्टी", "telugu": "పార్టీ", "kannada": "ಹೆಸರು", "english": "Party"}
@@ -210,8 +210,8 @@ def build_compound_confirmation_text(*, events: list[dict], language: str) -> st
     headers = {
         "tamil": "இந்த இரண்டு பதிவுகளையும் சேமிக்க உறுதி செய்யுங்க:",
         "hindi": "इन दोनों एंट्री को सेव करने से पहले पुष्टि करें:",
-        "telugu": "ఈ రెండు ఎంట్రీలను సేవ్ చేయడానికి నిర్ధారించండి:",
-        "kannada": "ಈ ಎರಡೂ ಎಂಟ್ರಿಗಳನ್ನು ಸೇವ್ ಮಾಡಲು ದೃಢೀಕರಿಸಿ:",
+        "telugu": "ఈ రెండు నమోదులను సేవ్ చేయడానికి నిర్ధారించండి:",
+        "kannada": "ಈ ಎರಡೂ ನಮೂದುಗಳನ್ನು ಉಳಿಸಲು ದೃಢೀಕರಿಸಿ:",
         "english": "Please confirm both entries before I save them:",
     }
     lines = [headers.get(language, headers["english"])]
@@ -222,7 +222,7 @@ def build_compound_confirmation_text(*, events: list[dict], language: str) -> st
             extracted_data=event.get("extracted_data", {}),
             language=language,
         )
-        entry_label = {"tamil": "பதிவு", "hindi": "एंट्री", "telugu": "ఎంట్రీ", "kannada": "ಎಂಟ್ರಿ", "english": "Entry"}
+        entry_label = {"tamil": "பதிவு", "hindi": "एंट्री", "telugu": "నమోదు", "kannada": "ನಮೂದು", "english": "Entry"}
         lines.append(f"{entry_label.get(language, 'Entry')} {i}:")
         lines.extend(sub_text.split("\n")[1:])
     return "\n".join(lines)
@@ -269,8 +269,8 @@ def build_confirmation_edit_reply(language: str) -> str:
     replies = {
         "tamil": "சரி அண்ணா, சரியான பதிவை மறுபடியும் அனுப்புங்க. நான் மீண்டும் பார்க்கிறேன்.",
         "hindi": "ठीक है भाई, सही एंट्री दोबारा भेजो। मैं फिर से चेक करूंगा।",
-        "telugu": "సరే అన్నా, సరైన అప్‌డేట్ మళ్ళీ పంపండి. నేను మళ్ళీ చెక్ చేస్తాను.",
-        "kannada": "ಸರಿ ಅಣ್ಣ, ಸರಿಯಾದ ಎಂಟ್ರಿ ಮತ್ತೆ ಕಳಿಸಿ. ನಾನು ಮತ್ತೆ ಚೆಕ್ ಮಾಡ್ತೇನೆ.",
+        "telugu": "సరే అన్నా, సరైన వివరాలు మళ్ళీ పంపండి. నేను చూస్తాను.",
+        "kannada": "ಸರಿ ಅಣ್ಣ, ಸರಿಯಾದ ವಿವರ ಮತ್ತೆ ಕಳಿಸಿ. ನಾನು ನೋಡ್ತೇನೆ.",
         "english": "Okay. Send the corrected entry and I will check it again.",
     }
     return replies.get(language, replies["english"])
@@ -280,8 +280,8 @@ def build_missing_confirmation_reply(language: str) -> str:
     replies = {
         "tamil": "இப்போ உறுதி செய்ய வேண்டிய பதிவு எதுவும் இல்லை.",
         "hindi": "अभी पुष्टि करने के लिए कोई पेंडिंग एंट्री नहीं है।",
-        "telugu": "ఇప్పుడు నిర్ధారించడానికి పెండింగ్ ఎంట్రీ ఏమీ లేదు.",
-        "kannada": "ಈಗ ದೃಢೀಕರಿಸಲು ಯಾವ ಎಂಟ್ರಿಯೂ ಇಲ್ಲ.",
+        "telugu": "ఇప్పుడు నిర్ధారించడానికి పెండింగ్ నమోదు ఏమీ లేదు.",
+        "kannada": "ಈಗ ದೃಢೀಕರಿಸಲು ಯಾವ ನಮೂದೂ ಇಲ್ಲ.",
         "english": "There is no pending entry to confirm right now.",
     }
     return replies.get(language, replies["english"])
