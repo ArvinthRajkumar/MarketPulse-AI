@@ -1,6 +1,6 @@
 import re
 
-from app.core.config import MAX_INPUT_LENGTH
+from app.core.config import MAX_INPUT_LENGTH, MAX_OUTPUT_LENGTH
 
 PROMPT_INJECTION_PATTERNS = re.compile(
     r"ignore\s+(all\s+)?previous|you\s+are\s+now|pretend\s+(to\s+be|you)|"
@@ -19,8 +19,6 @@ _INTERNAL_LEAK_PATTERNS = re.compile(
     re.MULTILINE,
 )
 
-# WhatsApp text message hard limit is 4096 chars; we cap AI replies at 1000
-_MAX_OUTPUT_LENGTH = 1000
 
 
 def sanitize_input(text: str) -> str:
@@ -33,7 +31,7 @@ def sanitize_output(text: str) -> str:
     if not text:
         return text
     text = _INTERNAL_LEAK_PATTERNS.sub("", text)
-    text = text[:_MAX_OUTPUT_LENGTH]
+    text = text[:MAX_OUTPUT_LENGTH]
     return text.strip()
 
 

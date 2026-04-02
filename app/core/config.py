@@ -12,8 +12,9 @@ logger = logging.getLogger("marketpulse")
 
 APP_TITLE = "MarketPulse AI"
 INDIA_TZ = ZoneInfo("Asia/Kolkata")
-GROQ_MODEL = "llama-3.3-70b-versatile"
-MAX_INPUT_LENGTH = 500
+GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+MAX_INPUT_LENGTH = int(os.getenv("MAX_INPUT_LENGTH", "500"))
+MAX_OUTPUT_LENGTH = int(os.getenv("MAX_OUTPUT_LENGTH", "1000"))
 LOW_STOCK_THRESHOLD_QTY = float(os.getenv("LOW_STOCK_THRESHOLD_QTY", "5"))
 LOW_STOCK_ALERT_DAYS = int(os.getenv("LOW_STOCK_ALERT_DAYS", "1"))
 LOW_STOCK_ALERT_COOLDOWN_HOURS = int(os.getenv("LOW_STOCK_ALERT_COOLDOWN_HOURS", "24"))
@@ -30,13 +31,13 @@ TEST_API_KEY = os.getenv("TEST_API_KEY", "")
 ALERTS_API_KEY = os.getenv("ALERTS_API_KEY", "")
 WHATSAPP_API_VERSION = os.getenv("WHATSAPP_API_VERSION", "v22.0")
 SARVAM_MODEL = os.getenv("SARVAM_MODEL", "saarika:v2.5")
-SARVAM_TTS_MODEL = os.getenv("SARVAM_TTS_MODEL", "bulbul:v1")
 MAX_AUDIO_BYTES = int(os.getenv("MAX_AUDIO_BYTES", str(10 * 1024 * 1024)))
 STALE_MESSAGE_MAX_AGE_SECONDS = int(os.getenv("STALE_MESSAGE_MAX_AGE_SECONDS", "600"))
 RATE_LIMIT_REQUESTS = int(os.getenv("RATE_LIMIT_REQUESTS", "20"))
 RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "60"))
 REORDER_DAYS_THRESHOLD = int(os.getenv("REORDER_DAYS_THRESHOLD", "7"))
 REORDER_RESTOCK_DAYS = int(os.getenv("REORDER_RESTOCK_DAYS", "30"))
+PENDING_STATE_TTL_HOURS = int(os.getenv("PENDING_STATE_TTL_HOURS", "24"))
 
 _groq_api_key = os.getenv("GROQ_API_KEY")
 groq_client = Groq(api_key=_groq_api_key) if _groq_api_key else None
