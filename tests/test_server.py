@@ -10,7 +10,7 @@ from app.server import app
 
 @contextmanager
 def test_client_context():
-    with patch("app.server.processed_store.load"), patch("app.server.init_db"):
+    with patch("app.server.processed_store.load"), patch("app.server.init_db"), patch("app.server.is_rate_limited", return_value=False):
         with TestClient(app) as client:
             yield client
 
