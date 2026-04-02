@@ -42,7 +42,7 @@ def _get_pool() -> ConnectionPool:
             raise RuntimeError("DATABASE_URL is not set")
         _pool = ConnectionPool(
             conninfo=db_url,
-            min_size=2,
+            min_size=1,
             max_size=int(os.getenv("DB_POOL_MAX_SIZE", "10")),
             open=True,
             kwargs={"connect_timeout": 5, "row_factory": dict_row},
@@ -51,12 +51,17 @@ def _get_pool() -> ConnectionPool:
 
 
 def get_connection():
-    """Get a database connection — pooled when available, direct otherwise."""
+    """Get a database connection — pooled when available, direct fallback.
+    Raises RuntimeError if DATABASE_URL is not set."""
+    db_url = os.getenv("DATABASE_URL")
+    if not db_url:
+        raise RuntimeError("DATABASE_URL is not set")
     try:
-        pool = _get_pool()
-        return pool.getconn()
+        return _get_pool().getconn()
+    except RuntimeError:
+        raise
     except Exception:
-        return psycopg.connect(os.getenv("DATABASE_URL", ""), connect_timeout=5, row_factory=dict_row)
+        return psycopg.connect(db_url, connect_timeout=5, row_factory=dict_row)
 
 
 def _release(conn):

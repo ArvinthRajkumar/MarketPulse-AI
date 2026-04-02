@@ -234,12 +234,13 @@ def _webhook_payload(message_id="wamid-rl", body="test message"):
 class ServerRateLimitTests(unittest.TestCase):
     def test_rate_limited_request_sends_tamil_rejection_and_does_not_process(self):
         payload = _webhook_payload()
-        with patch("app.server.processed_store.load"), patch("app.server.init_db"):
+        with patch("app.server.processed_store.load"), patch("app.server.init_db"), patch("app.server.cleanup_stale_pending_states", return_value=0):
             with TestClient(app) as client:
                 with patch("app.server.verify_webhook_signature", return_value=True), \
                      patch("app.server.processed_store.reserve", return_value=True), \
                      patch("app.server.processed_store.mark_processed") as mock_mark, \
                      patch("app.server.is_rate_limited", return_value=True) as mock_rl, \
+                     patch("app.server.query_store_last_language", return_value=None), \
                      patch("app.server.process_business_message") as mock_process, \
                      patch("app.server.send_whatsapp_message", new=AsyncMock()) as mock_send:
                     response = client.post("/webhook", json=payload)
@@ -255,7 +256,7 @@ class ServerRateLimitTests(unittest.TestCase):
     def test_non_rate_limited_request_proceeds_normally(self):
         payload = _webhook_payload(message_id="wamid-ok")
         result = {"ai_reply": "சரி!", "language": "tamil"}
-        with patch("app.server.processed_store.load"), patch("app.server.init_db"):
+        with patch("app.server.processed_store.load"), patch("app.server.init_db"), patch("app.server.cleanup_stale_pending_states", return_value=0):
             with TestClient(app) as client:
                 with patch("app.server.verify_webhook_signature", return_value=True), \
                      patch("app.server.processed_store.reserve", return_value=True), \
