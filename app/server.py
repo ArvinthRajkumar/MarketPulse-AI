@@ -143,7 +143,18 @@ async def receive_message(request: Request):
         return {"status": "ok"}
     except Exception as exc:
         logger.error("req=%s Unhandled error processing message from %s: %s", request_id, from_number, exc, exc_info=True)
-        raise
+        lang = query_store_last_language(from_number) or "tamil"
+        error_messages = {
+            "tamil": "தகவல் கிடைக்கவில்லை. சற்று நேரம் கழித்து முயற்சிக்கவும்.",
+            "hindi": "जानकारी नहीं मिली। कुछ देर बाद कोशिश करें।",
+            "telugu": "సమాచారం దొరకలేదు. కాసేపు తర్వాత ప్రయత్నించండి.",
+            "kannada": "ಮಾಹಿತಿ ಸಿಗಲಿಲ್ಲ. ಸ್ವಲ್ಪ ಸಮಯ ಬಿಟ್ಟು ಪ್ರಯತ್ನಿಸಿ.",
+            "english": "Something went wrong. Please try again shortly.",
+        }
+        await _send_best_effort(from_number, error_messages.get(lang, error_messages["english"]))
+        processed_store.mark_processed(message_id)
+        processing_completed = True
+        return {"status": "ok", "error": True}
     finally:
         if not processing_completed:
             processed_store.release(message_id)
