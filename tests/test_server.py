@@ -101,7 +101,9 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         mock_confirm.assert_called_once_with("919999999999")
         mock_send.assert_awaited_once_with("919999999999", "Confirmed. I saved it.")
-        mock_alerts.assert_awaited_once_with("919999999999")
+        # When working_capital_offer is triggered (restock), low_stock_alerts is skipped
+        # to avoid bombarding user with multiple loan messages
+        mock_alerts.assert_not_awaited()
         mock_wc_offer.assert_awaited_once_with("919999999999", "english")
         mock_mark.assert_called_once_with("wamid-2")
 
