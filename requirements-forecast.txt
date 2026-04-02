@@ -1,0 +1,4 @@
+# Optional forecasting dependencies.
+# Keep these out of the main Lambda runtime package to stay under AWS size limits.
+prophet>=1.1.5
+numpy>=1.26.0
