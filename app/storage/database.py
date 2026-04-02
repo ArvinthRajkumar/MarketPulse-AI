@@ -970,8 +970,9 @@ def _create_rate_limit_table(cur):
 def check_and_increment_rate_limit(phone_number: str, max_requests: int, window_seconds: int) -> bool:
     """Return True if the request is allowed (under limit), False if rate-limited.
     Fails open on DB error so a transient outage never blocks all messages."""
-    conn = get_connection()
+    conn = None
     try:
+        conn = get_connection()
         with conn.cursor() as cur:
             now = datetime.now(timezone.utc)
             cutoff = now - timedelta(seconds=window_seconds)
@@ -998,7 +999,8 @@ def check_and_increment_rate_limit(phone_number: str, max_requests: int, window_
         logging.getLogger("marketpulse").error("Rate limit DB error (failing open): %s", exc)
         return True  # Fail open — better to allow than to block all traffic
     finally:
-        _release(conn)
+        if conn is not None:
+            _release(conn)
 
 
 def query_item_daily_sales(store_id: str, item_id: str, days_back: int = 90) -> list[dict]:

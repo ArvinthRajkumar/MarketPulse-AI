@@ -11,8 +11,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GROQ_API_KEY: test-key
-      DATABASE_URL: postgresql://test:test@localhost:5432/test
-      VERIFY_TOKEN: test-verify-token
+      DATABASE_URL: ""
+      VERIFY_TOKEN: marketpulse123
       TEST_API_KEY: test-api-key
       ALERTS_API_KEY: test-alerts-key
 
