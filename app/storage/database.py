@@ -902,8 +902,9 @@ def mark_low_stock_alert_sent(store_id: str, item_normalised: str, estimated_qty
 
 
 def query_store_last_language(store_id: str) -> str | None:
-    conn = get_connection()
+    conn = None
     try:
+        conn = get_connection()
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -917,8 +918,12 @@ def query_store_last_language(store_id: str) -> str | None:
             )
             row = cur.fetchone()
             return row["language"] if row else None
+    except Exception as exc:
+        logger.error("Last-language lookup failed for %s: %s", store_id, exc)
+        return None
     finally:
-        _release(conn)
+        if conn is not None:
+            _release(conn)
 
 
 
