@@ -7,10 +7,13 @@ from typing import Any
 import psycopg
 from dotenv import load_dotenv
 from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 
-from app.core.config import LOW_STOCK_ALERT_COOLDOWN_HOURS, LOW_STOCK_ALERT_DAYS, LOW_STOCK_THRESHOLD_QTY
+from app.core.config import LOW_STOCK_ALERT_COOLDOWN_HOURS, LOW_STOCK_ALERT_DAYS, LOW_STOCK_THRESHOLD_QTY, PENDING_STATE_TTL_HOURS, logger
 
 load_dotenv()
+
+_pool: ConnectionPool | None = None
 
 
 EVENT_TYPES = {
@@ -31,8 +34,40 @@ EVENT_TYPES = {
 INVENTORY_STATUSES = {"in_stock", "low_stock", "stockout", "unknown"}
 
 
+def _get_pool() -> ConnectionPool:
+    global _pool
+    if _pool is None:
+        db_url = os.getenv("DATABASE_URL")
+        if not db_url:
+            raise RuntimeError("DATABASE_URL is not set")
+        _pool = ConnectionPool(
+            conninfo=db_url,
+            min_size=2,
+            max_size=int(os.getenv("DB_POOL_MAX_SIZE", "10")),
+            open=True,
+            kwargs={"connect_timeout": 5, "row_factory": dict_row},
+        )
+    return _pool
+
+
 def get_connection():
-    return psycopg.connect(os.getenv("DATABASE_URL"), connect_timeout=5, row_factory=dict_row)
+    """Get a database connection — pooled when available, direct otherwise."""
+    try:
+        pool = _get_pool()
+        return pool.getconn()
+    except Exception:
+        return psycopg.connect(os.getenv("DATABASE_URL", ""), connect_timeout=5, row_factory=dict_row)
+
+
+def _release(conn):
+    """Return connection to pool or close it."""
+    try:
+        if _pool is not None:
+            _pool.putconn(conn)
+            return
+    except Exception:
+        pass
+    conn.close()
 
 
 def init_db():
@@ -63,7 +98,7 @@ def init_db():
 
         conn.commit()
     finally:
-        conn.close()
+        _release(conn)
 
 
 def save_event(
@@ -139,7 +174,7 @@ def save_event(
         conn.commit()
         return event_id
     finally:
-        conn.close()
+        _release(conn)
 
 
 def apply_event_projections(*, cur, event_id: str, store_id: str, event_type: str, extracted_data: dict[str, Any], event_timestamp):
@@ -186,7 +221,7 @@ def reserve_processed_message(message_id: str) -> bool:
         conn.commit()
         return reserved
     finally:
-        conn.close()
+        _release(conn)
 
 
 def mark_processed_message(message_id: str):
@@ -203,7 +238,7 @@ def mark_processed_message(message_id: str):
             )
         conn.commit()
     finally:
-        conn.close()
+        _release(conn)
 
 
 def release_processed_message(message_id: str):
@@ -213,7 +248,7 @@ def release_processed_message(message_id: str):
             cur.execute("DELETE FROM processed_messages WHERE message_id = %s AND processed = FALSE", (message_id,))
         conn.commit()
     finally:
-        conn.close()
+        _release(conn)
 
 
 def get_pending_clarification(store_id: str) -> dict[str, Any] | None:
@@ -240,6 +275,24 @@ def delete_pending_confirmation(store_id: str):
     _delete_json_payload("pending_confirmations", store_id)
 
 
+def cleanup_stale_pending_states() -> int:
+    """Delete pending clarifications/confirmations older than TTL. Returns count deleted."""
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=PENDING_STATE_TTL_HOURS)
+    total = 0
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            for table in ("pending_clarifications", "pending_confirmations"):
+                cur.execute(f"DELETE FROM {table} WHERE updated_at < %s", (cutoff,))
+                total += cur.rowcount
+        conn.commit()
+    except Exception as exc:
+        logger.error("Stale pending state cleanup failed: %s", exc)
+    finally:
+        _release(conn)
+    return total
+
+
 _ALLOWED_PAYLOAD_TABLES = frozenset({"pending_clarifications", "pending_confirmations"})
 
 
@@ -253,7 +306,7 @@ def _get_json_payload(table_name: str, store_id: str) -> dict[str, Any] | None:
             row = cur.fetchone()
             return row["payload"] if row else None
     finally:
-        conn.close()
+        _release(conn)
 
 
 def _upsert_json_payload(table_name: str, store_id: str, payload: dict[str, Any]):
@@ -274,7 +327,7 @@ def _upsert_json_payload(table_name: str, store_id: str, payload: dict[str, Any]
             )
         conn.commit()
     finally:
-        conn.close()
+        _release(conn)
 
 
 def _delete_json_payload(table_name: str, store_id: str):
@@ -286,7 +339,7 @@ def _delete_json_payload(table_name: str, store_id: str):
             cur.execute(f"DELETE FROM {table_name} WHERE store_id = %s", (store_id,))
         conn.commit()
     finally:
-        conn.close()
+        _release(conn)
 
 
 def _legacy_events_table_present(cur) -> bool:
@@ -533,10 +586,10 @@ def _extract_items(extracted_data: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _upsert_inventory_state(*, cur, store_id: str, event_id: str, event_type: str, item: dict[str, Any], event_timestamp):
     item_id = item["item_normalised"]
-    quantity = _to_float(item.get("quantity"))
+    quantity = _to_positive_float(item.get("quantity"))
     unit = item.get("unit")
-    price = _to_float(item.get("price"))
-    current = _get_inventory_row(cur, store_id, item_id)
+    price = _to_positive_float(item.get("price"))
+    current = _get_inventory_row(cur, store_id, item_id, for_update=True)
 
     previous_qty = _to_float(current.get("estimated_qty")) if current else None
     previous_restock_qty = _to_float(current.get("last_restock_qty")) if current else None
@@ -579,6 +632,9 @@ def _upsert_inventory_state(*, cur, store_id: str, event_id: str, event_type: st
         last_sale_date = event_timestamp
         if quantity is not None and estimated_qty is not None:
             estimated_qty = max(estimated_qty - quantity, 0.0)
+        elif quantity is not None and estimated_qty is None:
+            # Sale for an item with no prior stock record — treat as stockout
+            estimated_qty = 0.0
         status = _status_from_qty(estimated_qty, low_stock_threshold)
         if estimated_qty == 0:
             last_stockout_date = event_timestamp
@@ -672,17 +728,17 @@ def _upsert_udhaar_state(*, cur, store_id: str, event_id: str, event_type: str, 
     )
 
 
-def _get_inventory_row(cur, store_id: str, item_id: str) -> dict[str, Any] | None:
-    cur.execute(
-        """
+def _get_inventory_row(cur, store_id: str, item_id: str, *, for_update: bool = False) -> dict[str, Any] | None:
+    sql = """
         SELECT estimated_qty, qty_unit, status, last_restock_date, last_restock_qty, last_stockout_date,
                last_sale_date, avg_daily_consumption, estimated_days_remaining, last_purchase_price,
                avg_purchase_price, low_stock_threshold, last_low_stock_alert_at, last_low_stock_alert_qty
         FROM inventory_state
         WHERE store_id = %s AND item_normalised = %s
-        """,
-        (store_id, item_id),
-    )
+    """
+    if for_update:
+        sql += " FOR UPDATE"
+    cur.execute(sql, (store_id, item_id))
     return cur.fetchone()
 
 
@@ -735,6 +791,14 @@ def _to_float(value: Any) -> float | None:
         return None
 
 
+def _to_positive_float(value: Any) -> float | None:
+    """Parse value as float, returning None for negatives (invalid business data)."""
+    result = _to_float(value)
+    if result is not None and result < 0:
+        return None
+    return result
+
+
 def query_inventory(store_id: str) -> list[dict[str, Any]]:
     conn = get_connection()
     try:
@@ -751,7 +815,7 @@ def query_inventory(store_id: str) -> list[dict[str, Any]]:
             )
             return cur.fetchall()
     finally:
-        conn.close()
+        _release(conn)
 
 
 def query_udhaar(store_id: str) -> list[dict[str, Any]]:
@@ -769,7 +833,7 @@ def query_udhaar(store_id: str) -> list[dict[str, Any]]:
             )
             return cur.fetchall()
     finally:
-        conn.close()
+        _release(conn)
 
 
 def query_low_stock_alert_candidates(store_id: str | None = None) -> list[dict[str, Any]]:
@@ -815,7 +879,7 @@ def query_low_stock_alert_candidates(store_id: str | None = None) -> list[dict[s
                 filtered.append(row)
             return filtered
     finally:
-        conn.close()
+        _release(conn)
 
 
 def mark_low_stock_alert_sent(store_id: str, item_normalised: str, estimated_qty: float | None):
@@ -834,7 +898,7 @@ def mark_low_stock_alert_sent(store_id: str, item_normalised: str, estimated_qty
             )
         conn.commit()
     finally:
-        conn.close()
+        _release(conn)
 
 
 def query_store_last_language(store_id: str) -> str | None:
@@ -854,7 +918,7 @@ def query_store_last_language(store_id: str) -> str | None:
             row = cur.fetchone()
             return row["language"] if row else None
     finally:
-        conn.close()
+        _release(conn)
 
 
 
@@ -871,7 +935,7 @@ def log_loan_consent_click(store_id: str, source: str, button_id: str, metadata:
             )
         conn.commit()
     finally:
-        conn.close()
+        _release(conn)
 
 
 def query_loan_consent_clicks(store_id: str) -> list[dict[str, Any]]:
@@ -889,7 +953,7 @@ def query_loan_consent_clicks(store_id: str) -> list[dict[str, Any]]:
             )
             return cur.fetchall()
     finally:
-        conn.close()
+        _release(conn)
 
 def _create_rate_limit_table(cur):
     cur.execute("""
@@ -934,7 +998,7 @@ def check_and_increment_rate_limit(phone_number: str, max_requests: int, window_
         logging.getLogger("marketpulse").error("Rate limit DB error (failing open): %s", exc)
         return True  # Fail open — better to allow than to block all traffic
     finally:
-        conn.close()
+        _release(conn)
 
 
 def query_item_daily_sales(store_id: str, item_id: str, days_back: int = 90) -> list[dict]:
@@ -971,7 +1035,7 @@ def query_item_daily_sales(store_id: str, item_id: str, days_back: int = 90) -> 
             )
             return [{"ds": str(row["sale_date"]), "y": float(row["total_qty"])} for row in cur.fetchall()]
     finally:
-        conn.close()
+        _release(conn)
 
 
 def _json_dumps(value: dict[str, Any] | None) -> str:
