@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import base64
 import os
 import tempfile
 
 import httpx
 
-from app.core.config import MAX_AUDIO_BYTES, SARVAM_API_KEY, SARVAM_MODEL, SARVAM_TTS_MODEL, WHATSAPP_API_VERSION, WHATSAPP_TOKEN, logger
+from app.core.config import MAX_AUDIO_BYTES, SARVAM_API_KEY, SARVAM_MODEL, WHATSAPP_API_VERSION, WHATSAPP_TOKEN, logger
 
 AUDIO_FALLBACK = {
     "tamil": "அண்ணா, ஆடியோ கிளியர்-ஆ கிடைக்கலை. டெக்ஸ்ட்ல மெசேஜ் பண்ணுங்க.",
@@ -26,15 +25,6 @@ _ALLOWED_AUDIO_MAGIC: tuple[bytes, ...] = (
     b"fLaC",          # FLAC
     b"RIFF",          # WAV/WAVE
 )
-
-_SARVAM_TTS_LANGUAGE_CODES: dict[str, str] = {
-    "tamil": "ta-IN",
-    "hindi": "hi-IN",
-    "telugu": "te-IN",
-    "kannada": "kn-IN",
-    "english": "en-IN",
-}
-_SARVAM_TTS_SPEAKER = "meera"
 
 
 def _is_valid_audio_content(content: bytes) -> bool:
@@ -134,50 +124,6 @@ async def transcribe_audio_sarvam(audio_path: str) -> str | None:
         logger.error("Sarvam transcription failed: %s", exc)
         return None
 
-
-async def synthesize_speech_sarvam(text: str, language: str) -> bytes | None:
-    """Convert text to speech via Sarvam TTS. Returns raw WAV bytes or None on failure."""
-    if not SARVAM_API_KEY:
-        logger.warning("SARVAM_API_KEY not set - cannot synthesize speech")
-        return None
-
-    lang_code = _SARVAM_TTS_LANGUAGE_CODES.get(language, "en-IN")
-    # Cap TTS input to 500 chars — Sarvam limit
-    text = text[:500]
-
-    try:
-        async with httpx.AsyncClient() as client:
-            resp = await client.post(
-                "https://api.sarvam.ai/text-to-speech",
-                headers={
-                    "api-subscription-key": SARVAM_API_KEY,
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "inputs": [text],
-                    "target_language_code": lang_code,
-                    "speaker": _SARVAM_TTS_SPEAKER,
-                    "speech_sample_rate": 8000,
-                    "enable_preprocessing": True,
-                    "model": SARVAM_TTS_MODEL,
-                },
-                timeout=30,
-            )
-        if resp.is_error:
-            logger.error("Sarvam TTS API error %s", resp.status_code)
-            return None
-
-        audios = resp.json().get("audios", [])
-        if not audios:
-            logger.error("Sarvam TTS returned empty audios list")
-            return None
-
-        audio_bytes = base64.b64decode(audios[0])
-        logger.info("Sarvam TTS synthesized %d bytes for language=%s", len(audio_bytes), language)
-        return audio_bytes
-    except Exception as exc:
-        logger.error("Sarvam TTS failed: %s", exc)
-        return None
 
 
 def cleanup_audio(path: str | None):
