@@ -71,6 +71,25 @@ jobs:
         if: env.SKIP_DEPLOY != 'true'
         run: sam build
 
+      - name: Verify build output
+        if: env.SKIP_DEPLOY != 'true'
+        run: |
+          BUILD_DIR=".aws-sam/build/MarketPulseFunction"
+          echo "Checking build artifacts..."
+          if [ ! -f "$BUILD_DIR/lambda_handler.py" ]; then
+            echo "::error::lambda_handler.py missing from build output!"
+            echo "Build directory contents:"
+            ls -la "$BUILD_DIR/" | head -30
+            exit 1
+          fi
+          if [ ! -d "$BUILD_DIR/mangum" ]; then
+            echo "::error::mangum package missing from build output!"
+            exit 1
+          fi
+          echo "lambda_handler.py: OK"
+          echo "mangum package: OK"
+          echo "app/ directory: $([ -d "$BUILD_DIR/app" ] && echo 'OK' || echo 'MISSING')"
+
       - name: Deploy stack
         if: env.SKIP_DEPLOY != 'true'
         run: |
