@@ -109,6 +109,7 @@ jobs:
               TestApiKey="${{ secrets.TEST_API_KEY }}" \
               SarvamApiKey="${{ secrets.SARVAM_API_KEY }}" \
               AlertsApiKey="${{ secrets.ALERTS_API_KEY }}" \
+              WhatsAppAppSecret="${{ secrets.WHATSAPP_APP_SECRET }}" \
               RestockLoanAmount="${{ secrets.RESTOCK_LOAN_AMOUNT || '10000' }}" \
               WorkingCapitalLoanAmount="${{ secrets.WORKING_CAPITAL_LOAN_AMOUNT || '50000' }}" \
               LoanWaitlistUrl="${{ secrets.LOAN_WAITLIST_URL || 'https://marketpulse.example.com/consent-waitlist' }}"

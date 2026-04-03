@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: MarketPulse AI on AWS Lambda and API Gateway
+Description: MarketPulse AI Lambda function
 
 Parameters:
   GroqApiKey:
@@ -34,6 +34,10 @@ Parameters:
     Type: String
     Default: ''
     NoEcho: true
+  WhatsAppAppSecret:
+    Type: String
+    Default: ''
+    NoEcho: true
   RestockLoanAmount:
     Type: String
     Default: '10000'
@@ -59,47 +63,20 @@ Globals:
         TEST_API_KEY: !Ref TestApiKey
         SARVAM_API_KEY: !Ref SarvamApiKey
         ALERTS_API_KEY: !Ref AlertsApiKey
+        WHATSAPP_APP_SECRET: !Ref WhatsAppAppSecret
         RESTOCK_LOAN_AMOUNT: !Ref RestockLoanAmount
         WORKING_CAPITAL_LOAN_AMOUNT: !Ref WorkingCapitalLoanAmount
         LOAN_WAITLIST_URL: !Ref LoanWaitlistUrl
 
 Resources:
-  MarketPulseApi:
-    Type: AWS::Serverless::HttpApi
-    Properties:
-      CorsConfiguration:
-        AllowHeaders:
-          - '*'
-        AllowMethods:
-          - GET
-          - POST
-        AllowOrigins:
-          - '*'
-
   MarketPulseFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: marketpulse-ai
       CodeUri: .
       Handler: lambda_handler.handler
-      Events:
-        Root:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref MarketPulseApi
-            Path: /
-            Method: ANY
-        Proxy:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref MarketPulseApi
-            Path: /{proxy+}
-            Method: ANY
 
 Outputs:
-  ApiUrl:
-    Description: API Gateway endpoint URL
-    Value: !Sub 'https://${MarketPulseApi}.execute-api.${AWS::Region}.amazonaws.com'
   FunctionName:
     Description: Lambda function name
     Value: !Ref MarketPulseFunction
