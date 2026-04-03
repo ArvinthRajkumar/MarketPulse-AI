@@ -1,9 +1,8 @@
-name: Deploy Lambda
+name: Test & Deploy
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -17,99 +16,107 @@ jobs:
       ALERTS_API_KEY: test-alerts-key
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4.2.2
-
-      - name: Set up Python
-        uses: actions/setup-python@v5.4.0
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
-      - name: Run tests
-        run: python -m unittest discover -s tests -v
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
 
   deploy:
     needs: test
     runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
 
     steps:
       - name: Check required secrets
         run: |
           if [ -z "${{ secrets.AWS_ACCESS_KEY_ID }}" ] || [ -z "${{ secrets.GROQ_API_KEY }}" ]; then
-            echo "::warning::Required secrets not configured — skipping deploy"
+            echo "::warning::Required deploy secrets not configured — skipping deploy"
             echo "SKIP_DEPLOY=true" >> "$GITHUB_ENV"
           fi
 
-      - name: Checkout repository
+      - uses: actions/checkout@v4
         if: env.SKIP_DEPLOY != 'true'
-        uses: actions/checkout@v4.2.2
 
-      - name: Set up Python
+      - uses: actions/setup-python@v5
         if: env.SKIP_DEPLOY != 'true'
-        uses: actions/setup-python@v5.4.0
         with:
           python-version: '3.12'
 
-      - name: Set up SAM CLI
+      - uses: aws-actions/configure-aws-credentials@v4
         if: env.SKIP_DEPLOY != 'true'
-        uses: aws-actions/setup-sam@v2
-
-      - name: Configure AWS credentials
-        if: env.SKIP_DEPLOY != 'true'
-        uses: aws-actions/configure-aws-credentials@v4.1.0
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ secrets.AWS_REGION }}
 
-      - name: Build SAM application
-        if: env.SKIP_DEPLOY != 'true'
-        run: sam build
-
-      - name: Verify build output
+      - name: Build Lambda package
         if: env.SKIP_DEPLOY != 'true'
         run: |
-          BUILD_DIR=".aws-sam/build/MarketPulseFunction"
-          echo "Checking build artifacts..."
-          if [ ! -f "$BUILD_DIR/lambda_handler.py" ]; then
-            echo "::error::lambda_handler.py missing from build output!"
-            echo "Build directory contents:"
-            ls -la "$BUILD_DIR/" | head -30
-            exit 1
-          fi
-          if [ ! -d "$BUILD_DIR/mangum" ]; then
-            echo "::error::mangum package missing from build output!"
-            exit 1
-          fi
-          echo "lambda_handler.py: OK"
-          echo "mangum package: OK"
-          echo "app/ directory: $([ -d "$BUILD_DIR/app" ] && echo 'OK' || echo 'MISSING')"
+          mkdir -p build
+          pip install -r requirements.txt -t build \
+            --platform manylinux2014_x86_64 \
+            --implementation cp \
+            --python-version 3.12 \
+            --only-binary=:all: \
+            --quiet
+          cp lambda_handler.py build/
+          cp -r app build/
 
-      - name: Deploy stack
+          # Verify critical files
+          echo "Verifying build..."
+          test -f build/lambda_handler.py || { echo "::error::lambda_handler.py missing!"; exit 1; }
+          test -d build/mangum || { echo "::error::mangum package missing!"; exit 1; }
+          test -d build/app || { echo "::error::app/ directory missing!"; exit 1; }
+          echo "Build OK"
+
+      - name: Package zip
         if: env.SKIP_DEPLOY != 'true'
         run: |
-          sam deploy \
+          cd build
+          zip -r ../deploy.zip . -x '__pycache__/*' '*.pyc' -q
+          echo "Package: $(du -h ../deploy.zip | cut -f1)"
+
+      - name: Deploy to Lambda
+        if: env.SKIP_DEPLOY != 'true'
+        run: |
+          aws lambda update-function-code \
+            --function-name marketpulse-ai \
+            --zip-file fileb://deploy.zip \
+            --query '{State:State,CodeSize:CodeSize}'
+
+          echo "Waiting for update to complete..."
+          aws lambda wait function-updated --function-name marketpulse-ai
+
+          aws lambda update-function-configuration \
+            --function-name marketpulse-ai \
+            --environment "Variables={ \
+              GROQ_API_KEY=${{ secrets.GROQ_API_KEY }}, \
+              WHATSAPP_TOKEN=${{ secrets.WHATSAPP_TOKEN }}, \
+              WHATSAPP_PHONE_NUMBER_ID=${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}, \
+              WHATSAPP_APP_SECRET=${{ secrets.WHATSAPP_APP_SECRET }}, \
+              VERIFY_TOKEN=${{ secrets.VERIFY_TOKEN }}, \
+              DATABASE_URL=${{ secrets.DATABASE_URL }}, \
+              TEST_API_KEY=${{ secrets.TEST_API_KEY }}, \
+              SARVAM_API_KEY=${{ secrets.SARVAM_API_KEY }}, \
+              ALERTS_API_KEY=${{ secrets.ALERTS_API_KEY }}, \
+              RESTOCK_LOAN_AMOUNT=${{ secrets.RESTOCK_LOAN_AMOUNT || '10000' }}, \
+              WORKING_CAPITAL_LOAN_AMOUNT=${{ secrets.WORKING_CAPITAL_LOAN_AMOUNT || '50000' }}, \
+              LOAN_WAITLIST_URL=${{ secrets.LOAN_WAITLIST_URL || 'https://marketpulse.example.com/consent-waitlist' }} \
+            }" \
+            --query '{LastModified:LastModified}'
+
+      - name: Verify deployment
+        if: env.SKIP_DEPLOY != 'true'
+        run: |
+          API_URL=$(aws cloudformation describe-stacks \
             --stack-name marketpulse-ai \
-            --resolve-s3 \
-            --no-confirm-changeset \
-            --no-fail-on-empty-changeset \
-            --capabilities CAPABILITY_IAM \
-            --region "${{ secrets.AWS_REGION }}" \
-            --parameter-overrides \
-              GroqApiKey="${{ secrets.GROQ_API_KEY }}" \
-              WhatsAppToken="${{ secrets.WHATSAPP_TOKEN }}" \
-              WhatsAppPhoneNumberId="${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}" \
-              VerifyToken="${{ secrets.VERIFY_TOKEN }}" \
-              DatabaseUrl="${{ secrets.DATABASE_URL }}" \
-              TestApiKey="${{ secrets.TEST_API_KEY }}" \
-              SarvamApiKey="${{ secrets.SARVAM_API_KEY }}" \
-              AlertsApiKey="${{ secrets.ALERTS_API_KEY }}" \
-              WhatsAppAppSecret="${{ secrets.WHATSAPP_APP_SECRET }}" \
-              RestockLoanAmount="${{ secrets.RESTOCK_LOAN_AMOUNT || '10000' }}" \
-              WorkingCapitalLoanAmount="${{ secrets.WORKING_CAPITAL_LOAN_AMOUNT || '50000' }}" \
-              LoanWaitlistUrl="${{ secrets.LOAN_WAITLIST_URL || 'https://marketpulse.example.com/consent-waitlist' }}"
+            --query 'Stacks[0].Outputs[?OutputKey==`ApiUrl`].OutputValue' \
+            --output text 2>/dev/null || echo "")
+          if [ -n "$API_URL" ]; then
+            echo "Testing $API_URL/health..."
+            curl -sf "$API_URL/health" && echo "" && echo "Health check passed!"
+          else
+            echo "No API URL found in stack outputs — skipping health check"
+          fi
