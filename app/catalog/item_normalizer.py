@@ -2200,7 +2200,113 @@ ITEM_MAPPINGS = {
     "பிஸ்கட்": "biscuit", "சிப்ஸ்": "chips",
 
     # ═══════════════════════════════════════════
-    # KANNADA VARIANTS
+    # HINDI DEVANAGARI SCRIPT VARIANTS
+    # ═══════════════════════════════════════════
+    # Grains & flour
+    "चावल": "rice", "गेहूं का आटा": "wheat_flour", "आटा": "wheat_flour",
+    "गेहूं": "wheat_flour", "रवा": "rava", "सूजी": "rava",
+    "मैदा": "maida", "रागी आटा": "ragi_flour", "पोहा": "poha",
+    "चावल का आटा": "rice_flour", "दलिया": "broken_wheat",
+    # Pulses
+    "अरहर दाल": "toor_dal", "तूर दाल": "toor_dal",
+    "उड़द दाल": "urad_dal", "मूंग दाल": "moong_dal",
+    "चना दाल": "chana_dal", "मसूर दाल": "masoor_dal",
+    "राजमा": "rajma", "छोले": "chickpea", "चना": "chickpea",
+    # Sugar, salt, jaggery
+    "चीनी": "sugar", "शक्कर": "sugar", "गुड़": "jaggery",
+    "नमक": "salt",
+    # Oil
+    "तेल": "sunflower_oil", "सूरजमुखी तेल": "sunflower_oil",
+    "नारियल तेल": "coconut_oil", "मूंगफली तेल": "groundnut_oil",
+    "सरसों तेल": "mustard_oil", "सरसों का तेल": "mustard_oil",
+    "तिल तेल": "sesame_oil", "तिल का तेल": "sesame_oil",
+    # Dairy
+    "दूध": "milk", "दही": "curd", "मक्खन": "butter",
+    "घी": "ghee", "पनीर": "paneer",
+    # Vegetables & fruits
+    "प्याज": "onion", "आलू": "potato", "टमाटर": "tomato",
+    "सेब": "apple", "केला": "banana", "अंगूर": "grapes",
+    "संतरा": "orange", "नींबू": "lemon", "आम": "mango",
+    # Spices
+    "हल्दी": "turmeric", "लाल मिर्च": "chili_powder",
+    "मिर्च पाउडर": "chili_powder", "काली मिर्च": "pepper",
+    "जीरा": "cumin", "राई": "mustard_seeds", "सरसों": "mustard_seeds",
+    "धनिया पाउडर": "coriander_powder", "गरम मसाला": "garam_masala",
+    # Beverages
+    "चाय": "tea", "चाय पत्ती": "tea", "कॉफी": "coffee",
+    # Soap & household
+    "साबुन": "bath_soap", "नहाने का साबुन": "bath_soap",
+    "कपड़े धोने का साबुन": "detergent", "डिटर्जेंट": "detergent",
+    "टूथपेस्ट": "toothpaste", "शैम्पू": "shampoo",
+    # Snacks
+    "बिस्कुट": "biscuit", "चिप्स": "chips", "नमकीन": "namkeen",
+    # Eggs & meat
+    "अंडा": "egg", "अंडे": "egg",
+    "चिकन": "chicken", "मटन": "mutton",
+
+    # ═══════════════════════════════════════════
+    # TELUGU SCRIPT VARIANTS
+    # ═══════════════════════════════════════════
+    # Grains & flour
+    "బియ్యం": "rice", "గోధుమ పిండి": "wheat_flour", "గోధుమ": "wheat_flour",
+    "రవ్వ": "rava", "మైదా": "maida", "అటుకులు": "poha",
+    "బియ్యం పిండి": "rice_flour",
+    # Pulses
+    "కందిపప్పు": "toor_dal", "మినుములు": "urad_dal", "పెసరపప్పు": "moong_dal",
+    "శనగపప్పు": "chana_dal", "మసూర్ పప్పు": "masoor_dal",
+    "సెనగలు": "chickpea",
+    # Sugar, salt, jaggery
+    "చక్కెర": "sugar", "పంచదార": "sugar", "బెల్లం": "jaggery", "ఉప్పు": "salt",
+    # Oil
+    "నూనె": "sunflower_oil", "కొబ్బరి నూనె": "coconut_oil",
+    "వేరుశెనగ నూనె": "groundnut_oil", "ఆవ నూనె": "mustard_oil",
+    "నువ్వుల నూనె": "sesame_oil",
+    # Dairy
+    "పాలు": "milk", "పెరుగు": "curd", "వెన్న": "butter", "నెయ్యి": "ghee",
+    # Vegetables & fruits
+    "ఉల్లిపాయ": "onion", "బంగాళాదుంప": "potato", "టమాట": "tomato",
+    "ఆపిల్": "apple", "అరటి": "banana",
+    # Spices
+    "పసుపు": "turmeric", "కారం": "chili_powder", "మిరియాలు": "pepper",
+    "జీలకర్ర": "cumin", "ఆవాలు": "mustard_seeds", "ధనియాల పొడి": "coriander_powder",
+    # Beverages
+    "టీ": "tea", "కాఫీ": "coffee",
+    # Soap & household
+    "సబ్బు": "bath_soap",
+    # Snacks
+    "బిస్కెట్": "biscuit",
+
+    # ═══════════════════════════════════════════
+    # KANNADA SCRIPT VARIANTS
+    # ═══════════════════════════════════════════
+    # Grains & flour
+    "ಅಕ್ಕಿ": "rice", "ಗೋಧಿ ಹಿಟ್ಟು": "wheat_flour", "ಗೋಧಿ": "wheat_flour",
+    "ರವೆ": "rava", "ಮೈದಾ": "maida", "ಅವಲಕ್ಕಿ": "poha",
+    "ಅಕ್ಕಿ ಹಿಟ್ಟು": "rice_flour", "ರಾಗಿ ಹಿಟ್ಟು": "ragi_flour",
+    # Pulses
+    "ತೊಗರಿ ಬೇಳೆ": "toor_dal", "ಹೆಸರು ಬೇಳೆ": "moong_dal",
+    "ಉದ್ದಿನ ಬೇಳೆ": "urad_dal", "ಕಡಲೆ ಬೇಳೆ": "chana_dal",
+    "ಕಡಲೆ": "chickpea",
+    # Sugar, salt, jaggery
+    "ಸಕ್ಕರೆ": "sugar", "ಬೆಲ್ಲ": "jaggery", "ಉಪ್ಪು": "salt",
+    # Oil
+    "ಎಣ್ಣೆ": "sunflower_oil", "ತೆಂಗಿನ ಎಣ್ಣೆ": "coconut_oil",
+    "ಕಡಲೆಕಾಯಿ ಎಣ್ಣೆ": "groundnut_oil", "ಸಾಸಿವೆ ಎಣ್ಣೆ": "mustard_oil",
+    # Dairy
+    "ಹಾಲು": "milk", "ಮೊಸರು": "curd", "ಬೆಣ್ಣೆ": "butter", "ತುಪ್ಪ": "ghee",
+    # Vegetables & fruits
+    "ಈರುಳ್ಳಿ": "onion", "ಆಲೂಗೆಡ್ಡೆ": "potato", "ಟೊಮ್ಯಾಟೊ": "tomato",
+    "ಸೇಬು": "apple", "ಬಾಳೆಹಣ್ಣು": "banana",
+    # Spices
+    "ಅರಿಶಿನ": "turmeric", "ಮೆಣಸಿನಕಾಯಿ ಪುಡಿ": "chili_powder",
+    "ಮೆಣಸು": "pepper", "ಜೀರಿಗೆ": "cumin", "ಸಾಸಿವೆ": "mustard_seeds",
+    # Beverages
+    "ಚಹಾ": "tea", "ಕಾಫಿ": "coffee",
+    # Soap & household
+    "ಸಾಬೂನು": "bath_soap",
+
+    # ═══════════════════════════════════════════
+    # KANNADA ROMANISED VARIANTS
     # ═══════════════════════════════════════════
     # Grains
     "akki": "rice", "godhi": "wheat_flour", "godhi hittu": "wheat_flour",
