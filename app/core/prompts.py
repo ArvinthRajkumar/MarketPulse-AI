@@ -101,14 +101,17 @@ COMPOUND_EXTRACT_PROMPT = (
     '    {{\n'
     '      "event_type": "<restock|sale|stockout|low_stock|udhaar_given|udhaar_collected|price_change>",\n'
     '      "extracted_data": {{\n'
-    '        "items": [{{"name": "<item>", "quantity": <number or null>, "unit": "<unit or null>", "price": <number or null>}}],\n'
+    '        "items": [{{"name": "<item name in ENGLISH>", "quantity": <number or null>, "unit": "<unit in ENGLISH like kg, litre, pkt, pcs>", "price": <number or null>}}],\n'
     '        "party_name": "<name or null>",\n'
     '        "total_amount": <number or null>\n'
     "      }}\n"
     "    }}\n"
     "  ]\n"
     "}}\n"
-    "IMPORTANT: reply MUST be only in {language} using the correct script. Do not mix languages.\n"
+    "IMPORTANT: The 'reply' field MUST be in {language} using the correct script. Do not mix languages.\n"
+    "IMPORTANT: The 'name' field inside items MUST always be in ENGLISH regardless of what language the owner used. "
+    "For example: if the owner says 'सेब' return 'apple', if they say 'அரிசி' return 'rice', if they say 'pyaaz' return 'onion'.\n"
+    "IMPORTANT: The 'unit' field MUST always be in ENGLISH (kg, litre, pkt, pcs, box, bottle, etc.).\n"
     "Do NOT include any text outside the JSON."
 )
 
@@ -131,12 +134,15 @@ TEST_EXTRACT_PROMPT = (
     '  "reply": "<casual warm 1-sentence confirmation in the reply language, end with ✓>",\n'
     '  "event_type": "{event_type}",\n'
     '  "extracted_data": {{\n'
-    '    "items": [{{"name": "<item>", "quantity": <number or null>, "unit": "<unit or null>", "price": <number or null>}}],\n'
+    '    "items": [{{"name": "<item name in ENGLISH>", "quantity": <number or null>, "unit": "<unit in ENGLISH like kg, litre, pkt, pcs>", "price": <number or null>}}],\n'
     '    "party_name": "<customer/supplier name or null>",\n'
     '    "total_amount": <number or null>\n'
     "  }}\n"
     "}}\n"
-    "IMPORTANT: reply MUST be only in {language} using the correct script. Do not mix languages or scripts.\n"
+    "IMPORTANT: The 'reply' field MUST be in {language} using the correct script. Do not mix languages or scripts.\n"
+    "IMPORTANT: The 'name' field inside items MUST always be in ENGLISH regardless of what language the owner used. "
+    "For example: if the owner says 'सेब' return 'apple', if they say 'அரிசி' return 'rice', if they say 'pyaaz' return 'onion'.\n"
+    "IMPORTANT: The 'unit' field MUST always be in ENGLISH (kg, litre, pkt, pcs, box, bottle, etc.).\n"
     "IMPORTANT: event_type MUST be exactly \"{event_type}\". Do NOT change it.\n"
     "Do NOT include any text outside the JSON."
 )
