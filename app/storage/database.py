@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-from app.core.config import LOW_STOCK_ALERT_COOLDOWN_HOURS, LOW_STOCK_ALERT_DAYS, LOW_STOCK_THRESHOLD_QTY, PENDING_STATE_TTL_HOURS, logger
+from app.core.config import LOW_STOCK_ALERT_COOLDOWN_HOURS, LOW_STOCK_ALERT_DAYS, LOW_STOCK_THRESHOLD_QTY, PENDING_STATE_TTL_HOURS, logger, validate_runtime_config
 
 load_dotenv()
 
@@ -77,15 +77,19 @@ def _release(conn):
 
 def init_db():
     """Create the event-sourcing tables and preserve the legacy events table."""
+    validate_runtime_config()
     conn = get_connection()
     try:
         with conn.cursor() as cur:
             cur.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto;")
 
+            _fix_event_type_constraint(cur)
+
             if _legacy_events_table_present(cur):
                 cur.execute("ALTER TABLE events RENAME TO events_legacy;")
 
             _create_events_table(cur)
+            _create_stores_table(cur)
             _create_inventory_state_table(cur)
             _ensure_inventory_state_columns(cur)
             _create_udhaar_table(cur)
@@ -361,6 +365,64 @@ def _legacy_events_table_present(cur) -> bool:
     return "raw_message" in columns and "raw_content" not in columns
 
 
+def _fix_event_type_constraint(cur):
+    """Idempotent migration: ensure the events.event_type CHECK constraint
+    includes stock_query and udhaar_query, which were added when query event
+    types were introduced but may be absent on databases created before that.
+    Called from init_db() on every cold start so production self-heals.
+    """
+    cur.execute(
+        """
+        SELECT con.conname, pg_get_constraintdef(con.oid) AS condef
+        FROM pg_constraint con
+        JOIN pg_class rel ON rel.oid = con.conrelid
+        JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+        WHERE rel.relname = 'events'
+          AND nsp.nspname = 'public'
+          AND con.contype = 'c'
+          AND pg_get_constraintdef(con.oid) LIKE %s
+        LIMIT 1
+        """,
+        ("%event_type%",),
+    )
+    row = cur.fetchone()
+    if row is None:
+        # Table does not exist yet; _create_events_table will create it with the
+        # correct constraint inline.
+        return
+    condef = row["condef"]
+    if "'stock_query'" in condef and "'udhaar_query'" in condef:
+        return  # Already up to date.
+    # Drop the outdated constraint.  The name comes from pg_catalog and is
+    # always a valid unquoted identifier, but we double-quote it for safety.
+    constraint_name = row["conname"]
+    cur.execute(f'ALTER TABLE events DROP CONSTRAINT "{constraint_name}"')
+    cur.execute(
+        """
+        ALTER TABLE events ADD CONSTRAINT events_event_type_check CHECK (event_type IN (
+            'stockout','restock','sale','udhaar_given','udhaar_collected','low_stock',
+            'price_change','traffic_signal','supplier_info','stock_query','udhaar_query','unknown'
+        ))
+        """
+    )
+    logger.info("Migrated events.event_type CHECK constraint to include stock_query and udhaar_query")
+
+
+def _create_stores_table(cur):
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS stores (
+            store_id TEXT PRIMARY KEY,
+            whatsapp_number TEXT NOT NULL,
+            store_name VARCHAR(200),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            CONSTRAINT stores_whatsapp_number_unique UNIQUE (whatsapp_number)
+        )
+        """
+    )
+
+
 def _create_events_table(cur):
     cur.execute(
         """
@@ -511,6 +573,7 @@ def _create_indexes(cur):
     cur.execute("CREATE INDEX IF NOT EXISTS idx_pending_confirmations_updated_at ON pending_confirmations (updated_at DESC)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_processed_messages_processed_reserved ON processed_messages (processed, reserved_at DESC)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_loan_consent_clicks_store_created ON loan_consent_clicks (store_id, created_at DESC)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_stores_whatsapp_number ON stores (whatsapp_number)")
 
 
 def _migrate_legacy_events(cur):
@@ -1022,7 +1085,7 @@ def query_item_daily_sales(store_id: str, item_id: str, days_back: int = 90) -> 
             cur.execute(
                 """
                 SELECT
-                    (created_at AT TIME ZONE 'Asia/Kolkata')::date AS sale_date,
+                    ("timestamp" AT TIME ZONE 'Asia/Kolkata')::date AS sale_date,
                     SUM(
                         CASE
                             WHEN (item->>'quantity') ~ '^[0-9]+(\\.[0-9]+)?$'
@@ -1034,7 +1097,7 @@ def query_item_daily_sales(store_id: str, item_id: str, days_back: int = 90) -> 
                      jsonb_array_elements(extracted_data->'items') AS item
                 WHERE store_id = %s
                   AND event_type = 'sale'
-                  AND created_at >= %s
+                  AND "timestamp" >= %s
                   AND (
                         item->>'canonical_id' = %s
                      OR item->>'item_normalised' = %s

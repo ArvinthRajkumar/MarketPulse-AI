@@ -11,9 +11,11 @@ from app.core.config import PHONE_NUMBER_ID, WHATSAPP_API_VERSION, WHATSAPP_APP_
 
 def verify_webhook_signature(payload: bytes, signature: str) -> bool:
     if not WHATSAPP_APP_SECRET:
-        logger.warning("WHATSAPP_APP_SECRET is not set — accepting webhook without verification. "
-                       "Set WHATSAPP_APP_SECRET to secure incoming webhooks.")
-        return True
+        logger.error(
+            "WHATSAPP_APP_SECRET is not set — rejecting webhook to prevent unauthorized access. "
+            "Set WHATSAPP_APP_SECRET in environment variables."
+        )
+        return False
     if not signature:
         return False
     expected = "sha256=" + hmac.new(WHATSAPP_APP_SECRET.encode(), payload, hashlib.sha256).hexdigest()

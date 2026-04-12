@@ -111,7 +111,7 @@ async def transcribe_audio_sarvam(audio_path: str) -> str | None:
                     headers={"api-subscription-key": SARVAM_API_KEY},
                     files={"file": (os.path.basename(audio_path), file_handle, "audio/ogg")},
                     data={"language_code": "unknown", "model": SARVAM_MODEL},
-                    timeout=60,
+                    timeout=25,  # API Gateway hard limit is 29 s; leave margin for other processing
                 )
             if resp.is_error:
                 logger.error("Sarvam STT API error %s", resp.status_code)

@@ -44,6 +44,8 @@ async def lifespan(_: FastAPI):
         cleaned = cleanup_stale_pending_states()
         if cleaned:
             logger.info("Cleaned %d stale pending states", cleaned)
+    except RuntimeError:
+        raise  # Missing env vars or DB connection failure — fail fast
     except Exception as exc:
         logger.warning("Could not initialize database: %s", exc)
     yield
