@@ -41,3 +41,26 @@ PENDING_STATE_TTL_HOURS = int(os.getenv("PENDING_STATE_TTL_HOURS", "24"))
 
 _groq_api_key = os.getenv("GROQ_API_KEY")
 groq_client = Groq(api_key=_groq_api_key) if _groq_api_key else None
+
+
+def validate_runtime_config() -> None:
+    """Raise RuntimeError if any critical environment variable is missing.
+
+    Called from init_db() so the Lambda cold-start fails immediately rather
+    than crashing silently on the first real request.
+    """
+    _REQUIRED = [
+        "DATABASE_URL",
+        "GROQ_API_KEY",
+        "WHATSAPP_TOKEN",
+        "WHATSAPP_PHONE_NUMBER_ID",
+        "WHATSAPP_APP_SECRET",
+        "VERIFY_TOKEN",
+    ]
+    missing = [v for v in _REQUIRED if not os.getenv(v)]
+    if missing:
+        raise RuntimeError(
+            "Missing required environment variables: "
+            + ", ".join(missing)
+            + ". Application cannot start."
+        )
