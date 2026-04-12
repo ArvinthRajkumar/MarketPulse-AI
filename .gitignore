@@ -27,9 +27,11 @@ pending_clarifications.json
 lambda-env.json
 lambda_function_payload.zip
 
-# Claude Code
+# Claude Code (local config only — CLAUDE.md is a project file and IS committed)
 .claude/
-CLAUDE.md
+
+# Test cache
+.pytest_cache/
 
 # Personal reference (local only)
 PersonReadme.md
