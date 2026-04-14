@@ -27,7 +27,10 @@ def is_safe_url(url: str) -> bool:
     if parsed.scheme not in ("http", "https"):
         return False
     hostname = (parsed.hostname or "").lower()
-    if hostname in ("localhost", "0.0.0.0", "[::]", "[::1]", "::1"):
+    # Block loopback and unspecified addresses (IPv4 and IPv6).
+    # urlparse strips brackets from IPv6, so hostname for [::1] is "::1"
+    # and for [::] is "::".
+    if hostname in ("localhost", "0.0.0.0", "::1", "::", ""):
         return False
     if hostname.startswith(("127.", "169.254.", "10.", "192.168.")):
         return False

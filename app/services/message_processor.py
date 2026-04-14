@@ -461,7 +461,9 @@ def process_business_message(text: str, from_number: str, input_type: str = "tex
         logger.error("Groq extract error: %s", exc)
         ai_reply = build_fallback_reply(cleaned_message, reply_language)
         extracted_data = {}
-        event_type = "unknown"
+        # Keep the classified event_type — don't downgrade to unknown just
+        # because JSON extraction failed. A restock is still a restock even
+        # if we couldn't parse the quantity.
 
     clarifications_needed = _normalize_extracted_items(extracted_data)
     if clarifications_needed:

@@ -26,7 +26,7 @@ def sanitize_input(text: str) -> str:
     return re.sub(r"<[^>]+>", "", text)
 
 
-def sanitize_output(text: str) -> str:
+def sanitize_output(text: str | None) -> str | None:
     """Strip any server-internal content that should never reach the user."""
     if not text:
         return text
