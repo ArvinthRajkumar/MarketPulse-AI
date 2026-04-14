@@ -57,7 +57,10 @@ async def send_working_capital_offer(store_id: str, language: str | None = None)
     text = build_working_capital_offer_text(language)
     buttons = build_working_capital_offer_buttons(language)
     footer = build_working_capital_offer_footer(language)
-    await send_whatsapp_buttons(store_id, text, buttons, footer_text=footer)
+    try:
+        await send_whatsapp_buttons(store_id, text, buttons, footer_text=footer)
+    except Exception as exc:
+        logger.error("Working capital offer send failed for %s: %s", store_id, exc)
     return {"store_id": store_id, "language": language}
 
 
@@ -72,6 +75,15 @@ async def handle_loan_offer_button(from_number: str, button_id: str) -> dict[str
     language = query_store_last_language(from_number) or "english"
     item_name = get_display_name(item_id, language)
     reply = build_loan_offer_button_reply(action=action, item_name=item_name, language=language)
+
+    # Always log the tap — this is the core LSP signal regardless of action
+    log_loan_consent_click(
+        from_number,
+        source="low_stock_alert",
+        button_id=button_id,
+        metadata={"action": action, "item_id": item_id},
+    )
+
     return {"language": language, "ai_reply": reply}
 
 

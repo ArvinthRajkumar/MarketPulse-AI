@@ -289,7 +289,14 @@ def build_missing_confirmation_reply(language: str) -> str:
 
 def build_low_stock_alert_text(*, item_name: str, qty, unit: str | None, language: str, estimated_days_remaining: int | None = None) -> str:
     qty_text = _format_qty(qty, unit)
-    days_hint = f" இன்னும் சுமார் {estimated_days_remaining} நாளுக்கு போதும்." if language == "tamil" and estimated_days_remaining is not None else (f" Approx {estimated_days_remaining} day(s) left." if estimated_days_remaining is not None else "")
+    _days_hints = {
+        "tamil": f" இன்னும் சுமார் {estimated_days_remaining} நாளுக்கு போதும்." if estimated_days_remaining is not None else "",
+        "hindi": f" लगभग {estimated_days_remaining} दिन का स्टॉक बचा है।" if estimated_days_remaining is not None else "",
+        "telugu": f" సుమారు {estimated_days_remaining} రోజుల స్టాక్ మిగిలింది." if estimated_days_remaining is not None else "",
+        "kannada": f" ಸುಮಾರು {estimated_days_remaining} ದಿನದ ಸ್ಟಾಕ್ ಉಳಿದಿದೆ." if estimated_days_remaining is not None else "",
+        "english": f" Approx {estimated_days_remaining} day(s) left." if estimated_days_remaining is not None else "",
+    }
+    days_hint = _days_hints.get(language, _days_hints["english"])
     replies = {
         "tamil": f"அண்ணா, {item_name} ஸ்டாக் குறைவாக இருக்கு. மீதமுள்ள அளவு: {qty_text}.{days_hint} கீழே அழுத்தி ரீஸ்டாக்குக்கு Rs {RESTOCK_LOAN_AMOUNT:,} உடனடி கடன் பார்க்கலாம்.",
         "hindi": f"Bhai, {item_name} low stock mein hai. Bacha hua stock {qty_text}.{days_hint} Tap karke restock ke liye Rs {RESTOCK_LOAN_AMOUNT:,} instant loan dekh lo.",
@@ -417,14 +424,12 @@ def format_reorder_suggestions(suggestions: list[dict], language: str) -> str:
         return empty.get(language, empty["english"])
 
     headers = {
-        "tamil": "ಈ வಾರ ಆர்டர் பண்ணுங்க:",
+        "tamil": "இந்த வாரம் ஆர்டர் பண்ணுங்க:",
         "hindi": "इस हफ्ते यह ऑर्डर करें:",
         "telugu": "ఈ వారం ఆర్డర్ చేయండి:",
         "kannada": "ಈ ವಾರ ಆರ್ಡರ್ ಮಾಡಿ:",
         "english": "Order these this week:",
     }
-    # Fix: use correct Tamil header
-    headers["tamil"] = "இந்த வாரம் ஆர்டர் பண்ணுங்க:"
 
     unit_labels = {
         "tamil": "தேவை",
