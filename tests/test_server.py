@@ -16,11 +16,17 @@ def test_client_context():
 
 
 class ServerTests(unittest.TestCase):
-    def test_health_endpoint_returns_ok(self):
-        with test_client_context() as client:
+    def test_health_endpoint_returns_ok_when_db_reachable(self):
+        with test_client_context() as client, patch("app.server.ping_db", return_value=True):
             response = client.get("/health")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"status": "ok", "message": "MarketPulse running"})
+        self.assertEqual(response.json(), {"status": "ok", "db": True})
+
+    def test_health_endpoint_returns_degraded_when_db_unreachable(self):
+        with test_client_context() as client, patch("app.server.ping_db", return_value=False):
+            response = client.get("/health")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "degraded", "db": False})
 
     def test_webhook_verification_succeeds_with_valid_token(self):
         with test_client_context() as client:

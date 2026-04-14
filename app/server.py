@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from app.core.config import ALERTS_API_KEY, APP_TITLE, STALE_MESSAGE_MAX_AGE_SECONDS, TEST_API_KEY, VERIFY_TOKEN, logger
 from app.middleware.rate_limiter import is_rate_limited
@@ -22,7 +22,7 @@ from app.services.alert_service import (
 from app.services.audio_utils import AUDIO_FALLBACK, cleanup_audio, download_audio_from_url, download_whatsapp_audio, transcribe_audio_sarvam
 from app.services.message_processor import BUTTON_CONFIRM_ID, BUTTON_EDIT_ID, cancel_pending_event, confirm_pending_event, process_business_message
 from app.services.whatsapp_utils import is_safe_url, send_whatsapp_buttons, send_whatsapp_message, verify_webhook_signature
-from app.storage.database import cleanup_stale_pending_states, init_db, query_store_last_language
+from app.storage.database import cleanup_stale_pending_states, init_db, ping_db, query_store_last_language
 from app.storage.state_store import processed_store
 from app.utils.input_utils import sanitize_input, sanitize_output
 
@@ -289,4 +289,7 @@ async def trigger_low_stock_alerts(request: Request):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "message": "MarketPulse running"}
+    db_ok = ping_db()
+    if db_ok:
+        return {"status": "ok", "db": True}
+    return JSONResponse(status_code=200, content={"status": "degraded", "db": False})
