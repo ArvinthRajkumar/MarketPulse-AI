@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import os
-
 from app.storage.database import (
     delete_pending_clarification,
     delete_pending_confirmation,
@@ -17,7 +15,10 @@ from app.storage.database import (
 
 class _JsonStateStore:
     def __init__(self, use_database: bool | None = None):
-        self.use_database = bool(os.getenv("DATABASE_URL")) if use_database is None else use_database
+        # Default to True — on Lambda every cold start is a fresh process, so
+        # in-memory state would be lost between invocations.  Callers that
+        # intentionally want in-memory (e.g. unit tests) pass use_database=False.
+        self.use_database = True if use_database is None else use_database
         self.data: dict[str, dict] = {}
 
     def load(self):
@@ -65,7 +66,8 @@ class PendingConfirmationStore(_JsonStateStore):
 
 class ProcessedMessageStore:
     def __init__(self, max_items: int = 2000, use_database: bool | None = None):
-        self.use_database = bool(os.getenv("DATABASE_URL")) if use_database is None else use_database
+        # Default to True — same reasoning as _JsonStateStore above.
+        self.use_database = True if use_database is None else use_database
         self.max_items = max_items
         self.ids: list[str] = []
         self.id_set: set[str] = set()

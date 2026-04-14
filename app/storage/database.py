@@ -285,8 +285,18 @@ def delete_pending_confirmation(store_id: str):
 
 
 def cleanup_stale_pending_states() -> int:
-    """Delete pending clarifications/confirmations older than TTL. Returns count deleted."""
+    """Delete stale pending states and expired processed-message records.
+
+    - pending_clarifications / pending_confirmations older than PENDING_STATE_TTL_HOURS
+    - processed_messages that were successfully processed more than 5 minutes ago
+      (WhatsApp retry window is well under 5 minutes)
+    - processed_messages that were reserved but never completed (crashed Lambda),
+      stuck for more than 5 minutes — release them so retries can proceed
+
+    Returns total row count deleted.
+    """
     cutoff = datetime.now(timezone.utc) - timedelta(hours=PENDING_STATE_TTL_HOURS)
+    msg_ttl_cutoff = datetime.now(timezone.utc) - timedelta(minutes=5)
     total = 0
     conn = get_connection()
     try:
@@ -294,6 +304,18 @@ def cleanup_stale_pending_states() -> int:
             for table in ("pending_clarifications", "pending_confirmations"):
                 cur.execute(f"DELETE FROM {table} WHERE updated_at < %s", (cutoff,))
                 total += cur.rowcount
+            # Expire successfully-processed message IDs older than 5 minutes.
+            cur.execute(
+                "DELETE FROM processed_messages WHERE processed = TRUE AND processed_at < %s",
+                (msg_ttl_cutoff,),
+            )
+            total += cur.rowcount
+            # Release stale reservations (Lambda crashed before marking processed).
+            cur.execute(
+                "DELETE FROM processed_messages WHERE processed = FALSE AND reserved_at < %s",
+                (msg_ttl_cutoff,),
+            )
+            total += cur.rowcount
         conn.commit()
     except Exception as exc:
         logger.error("Stale pending state cleanup failed: %s", exc)
@@ -572,6 +594,7 @@ def _create_indexes(cur):
     cur.execute("CREATE INDEX IF NOT EXISTS idx_pending_clarifications_updated_at ON pending_clarifications (updated_at DESC)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_pending_confirmations_updated_at ON pending_confirmations (updated_at DESC)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_processed_messages_processed_reserved ON processed_messages (processed, reserved_at DESC)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_processed_messages_processed_at ON processed_messages (processed_at) WHERE processed = TRUE")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_loan_consent_clicks_store_created ON loan_consent_clicks (store_id, created_at DESC)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_stores_whatsapp_number ON stores (whatsapp_number)")
 
@@ -1111,6 +1134,21 @@ def query_item_daily_sales(store_id: str, item_id: str, days_back: int = 90) -> 
             return [{"ds": str(row["sale_date"]), "y": float(row["total_qty"])} for row in cur.fetchall()]
     finally:
         _release(conn)
+
+
+def ping_db() -> bool:
+    """Return True if the database is reachable, False otherwise."""
+    conn = None
+    try:
+        conn = get_connection()
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1")
+        return True
+    except Exception:
+        return False
+    finally:
+        if conn is not None:
+            _release(conn)
 
 
 def _json_dumps(value: dict[str, Any] | None) -> str:
