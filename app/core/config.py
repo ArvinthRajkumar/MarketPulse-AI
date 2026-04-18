@@ -20,7 +20,7 @@ LOW_STOCK_ALERT_DAYS = int(os.getenv("LOW_STOCK_ALERT_DAYS", "1"))
 LOW_STOCK_ALERT_COOLDOWN_HOURS = int(os.getenv("LOW_STOCK_ALERT_COOLDOWN_HOURS", "24"))
 RESTOCK_LOAN_AMOUNT = int(os.getenv("RESTOCK_LOAN_AMOUNT", "10000"))
 WORKING_CAPITAL_LOAN_AMOUNT = int(os.getenv("WORKING_CAPITAL_LOAN_AMOUNT", "50000"))
-LOAN_WAITLIST_URL = os.getenv("LOAN_WAITLIST_URL", "https://marketpulse.example.com/consent-waitlist")
+LOAN_WAITLIST_URL = os.getenv("LOAN_WAITLIST_URL") or "https://marketpulse.example.com/consent-waitlist"
 
 WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN")
 PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID")

@@ -3,10 +3,18 @@ name: Test & Deploy
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+# Cancel in-progress runs when a new commit is pushed to the same ref.
+# Never cancel deploys on main — use a unique group per SHA for main pushes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   test:
@@ -14,7 +22,7 @@ jobs:
     env:
       GROQ_API_KEY: test-key
       DATABASE_URL: ""
-      VERIFY_TOKEN: marketpulse123
+      VERIFY_TOKEN: test-verify-token
       TEST_API_KEY: test-api-key
       ALERTS_API_KEY: test-alerts-key
 
@@ -23,8 +31,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install -r requirements.txt
-      - run: python -m unittest discover -s tests -v
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
+      - run: pip install -r requirements.txt coverage
+      - name: Run tests with coverage
+        run: |
+          coverage run --source=app -m unittest discover -s tests -v
+          coverage report -m --skip-covered --fail-under=0
+
+  security:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
+      - run: pip install pip-audit
+      - name: Audit dependencies for known vulnerabilities
+        run: pip-audit --requirement requirements.txt --strict
 
   deploy:
     needs: test
@@ -46,6 +73,8 @@ jobs:
         if: env.SKIP_DEPLOY != 'true'
         with:
           python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
 
       - uses: aws-actions/configure-aws-credentials@v4
         if: env.SKIP_DEPLOY != 'true'
@@ -54,35 +83,80 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ secrets.AWS_REGION }}
 
-      - name: Build Lambda package
+      # Layer strategy: dependencies live in a Lambda Layer keyed by a hash
+      # of requirements.txt. We only rebuild + republish the layer when the
+      # hash changes. Normal code-only deploys skip the ~20MB pip install.
+      - name: Resolve deps layer (reuse if requirements.txt unchanged)
+        if: env.SKIP_DEPLOY != 'true'
+        id: layer
+        run: |
+          set -euo pipefail
+          LAYER_NAME=marketpulse-ai-deps
+          REQ_HASH=$(sha256sum requirements.txt | cut -c1-12)
+          echo "Layer cache key: $REQ_HASH"
+
+          # Look for an existing layer version with this hash in its description.
+          EXISTING_ARN=$(aws lambda list-layer-versions \
+            --layer-name "$LAYER_NAME" \
+            --query "LayerVersions[?Description=='$REQ_HASH'].LayerVersionArn | [0]" \
+            --output text 2>/dev/null || echo "None")
+
+          if [ "$EXISTING_ARN" != "None" ] && [ -n "$EXISTING_ARN" ]; then
+            echo "Reusing existing layer: $EXISTING_ARN"
+          else
+            echo "Building new deps layer for hash $REQ_HASH..."
+            mkdir -p layer/python
+            pip install -r requirements.txt -t layer/python \
+              --platform manylinux2014_x86_64 \
+              --implementation cp \
+              --python-version 3.12 \
+              --only-binary=:all: \
+              --quiet
+            test -d layer/python/mangum || { echo "::error::mangum missing from layer build"; exit 1; }
+            (cd layer && zip -r ../layer.zip . -x '*.pyc' '__pycache__/*' -q)
+            echo "Layer size: $(du -h layer.zip | cut -f1)"
+
+            EXISTING_ARN=$(aws lambda publish-layer-version \
+              --layer-name "$LAYER_NAME" \
+              --description "$REQ_HASH" \
+              --compatible-runtimes python3.12 \
+              --compatible-architectures x86_64 \
+              --zip-file fileb://layer.zip \
+              --query 'LayerVersionArn' --output text)
+            echo "Published new layer: $EXISTING_ARN"
+          fi
+
+          echo "layer_arn=$EXISTING_ARN" >> "$GITHUB_OUTPUT"
+
+      - name: Build app-only zip
         if: env.SKIP_DEPLOY != 'true'
         run: |
+          set -euo pipefail
           mkdir -p build
-          pip install -r requirements.txt -t build \
-            --platform manylinux2014_x86_64 \
-            --implementation cp \
-            --python-version 3.12 \
-            --only-binary=:all: \
-            --quiet
           cp lambda_handler.py build/
           cp -r app build/
 
-          # Verify critical files
-          echo "Verifying build..."
           test -f build/lambda_handler.py || { echo "::error::lambda_handler.py missing!"; exit 1; }
-          test -d build/mangum || { echo "::error::mangum package missing!"; exit 1; }
           test -d build/app || { echo "::error::app/ directory missing!"; exit 1; }
-          echo "Build OK"
 
-      - name: Package zip
-        if: env.SKIP_DEPLOY != 'true'
-        run: |
-          cd build
-          zip -r ../deploy.zip . -x '__pycache__/*' '*.pyc' -q
-          echo "Package: $(du -h ../deploy.zip | cut -f1)"
+          (cd build && zip -r ../deploy.zip . -x '__pycache__/*' '*.pyc' -q)
+          echo "App package: $(du -h deploy.zip | cut -f1)"
 
       - name: Deploy to Lambda
         if: env.SKIP_DEPLOY != 'true'
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
+          WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}
+          WHATSAPP_APP_SECRET: ${{ secrets.WHATSAPP_APP_SECRET }}
+          VERIFY_TOKEN: ${{ secrets.VERIFY_TOKEN }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TEST_API_KEY: ${{ secrets.TEST_API_KEY }}
+          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+          ALERTS_API_KEY: ${{ secrets.ALERTS_API_KEY }}
+          RESTOCK_LOAN_AMOUNT: ${{ secrets.RESTOCK_LOAN_AMOUNT || '10000' }}
+          WORKING_CAPITAL_LOAN_AMOUNT: ${{ secrets.WORKING_CAPITAL_LOAN_AMOUNT || '50000' }}
+          LOAN_WAITLIST_URL: ${{ secrets.LOAN_WAITLIST_URL }}
         run: |
           aws lambda update-function-code \
             --function-name marketpulse-ai \
@@ -92,23 +166,44 @@ jobs:
           echo "Waiting for update to complete..."
           aws lambda wait function-updated --function-name marketpulse-ai
 
+          # Build the environment JSON safely via jq so values with special
+          # characters (spaces, quotes, commas) don't corrupt the payload.
+          ENV_JSON=$(jq -n \
+            --arg GROQ_API_KEY "$GROQ_API_KEY" \
+            --arg WHATSAPP_TOKEN "$WHATSAPP_TOKEN" \
+            --arg WHATSAPP_PHONE_NUMBER_ID "$WHATSAPP_PHONE_NUMBER_ID" \
+            --arg WHATSAPP_APP_SECRET "$WHATSAPP_APP_SECRET" \
+            --arg VERIFY_TOKEN "$VERIFY_TOKEN" \
+            --arg DATABASE_URL "$DATABASE_URL" \
+            --arg TEST_API_KEY "$TEST_API_KEY" \
+            --arg SARVAM_API_KEY "$SARVAM_API_KEY" \
+            --arg ALERTS_API_KEY "$ALERTS_API_KEY" \
+            --arg RESTOCK_LOAN_AMOUNT "$RESTOCK_LOAN_AMOUNT" \
+            --arg WORKING_CAPITAL_LOAN_AMOUNT "$WORKING_CAPITAL_LOAN_AMOUNT" \
+            --arg LOAN_WAITLIST_URL "$LOAN_WAITLIST_URL" \
+            '{Variables: {
+              GROQ_API_KEY: $GROQ_API_KEY,
+              WHATSAPP_TOKEN: $WHATSAPP_TOKEN,
+              WHATSAPP_PHONE_NUMBER_ID: $WHATSAPP_PHONE_NUMBER_ID,
+              WHATSAPP_APP_SECRET: $WHATSAPP_APP_SECRET,
+              VERIFY_TOKEN: $VERIFY_TOKEN,
+              DATABASE_URL: $DATABASE_URL,
+              TEST_API_KEY: $TEST_API_KEY,
+              SARVAM_API_KEY: $SARVAM_API_KEY,
+              ALERTS_API_KEY: $ALERTS_API_KEY,
+              RESTOCK_LOAN_AMOUNT: $RESTOCK_LOAN_AMOUNT,
+              WORKING_CAPITAL_LOAN_AMOUNT: $WORKING_CAPITAL_LOAN_AMOUNT,
+              LOAN_WAITLIST_URL: $LOAN_WAITLIST_URL
+            }}')
+
           aws lambda update-function-configuration \
             --function-name marketpulse-ai \
-            --environment "Variables={ \
-              GROQ_API_KEY=${{ secrets.GROQ_API_KEY }}, \
-              WHATSAPP_TOKEN=${{ secrets.WHATSAPP_TOKEN }}, \
-              WHATSAPP_PHONE_NUMBER_ID=${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}, \
-              WHATSAPP_APP_SECRET=${{ secrets.WHATSAPP_APP_SECRET }}, \
-              VERIFY_TOKEN=${{ secrets.VERIFY_TOKEN }}, \
-              DATABASE_URL=${{ secrets.DATABASE_URL }}, \
-              TEST_API_KEY=${{ secrets.TEST_API_KEY }}, \
-              SARVAM_API_KEY=${{ secrets.SARVAM_API_KEY }}, \
-              ALERTS_API_KEY=${{ secrets.ALERTS_API_KEY }}, \
-              RESTOCK_LOAN_AMOUNT=${{ secrets.RESTOCK_LOAN_AMOUNT || '10000' }}, \
-              WORKING_CAPITAL_LOAN_AMOUNT=${{ secrets.WORKING_CAPITAL_LOAN_AMOUNT || '50000' }}, \
-              LOAN_WAITLIST_URL=${{ secrets.LOAN_WAITLIST_URL || 'https://marketpulse.example.com/consent-waitlist' }} \
-            }" \
-            --query '{LastModified:LastModified}'
+            --environment "$ENV_JSON" \
+            --layers "${{ steps.layer.outputs.layer_arn }}" \
+            --query '{LastModified:LastModified,Layers:Layers[].Arn}'
+
+          echo "Waiting for configuration update..."
+          aws lambda wait function-updated --function-name marketpulse-ai
 
       - name: Verify deployment
         if: env.SKIP_DEPLOY != 'true'

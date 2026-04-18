@@ -30,7 +30,7 @@ class ServerTests(unittest.TestCase):
 
     def test_webhook_verification_succeeds_with_valid_token(self):
         with test_client_context() as client:
-            response = client.get("/webhook", params={"hub.mode": "subscribe", "hub.verify_token": "marketpulse123", "hub.challenge": "12345"})
+            response = client.get("/webhook", params={"hub.mode": "subscribe", "hub.verify_token": "test-verify-token", "hub.challenge": "12345"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.text, "12345")
 

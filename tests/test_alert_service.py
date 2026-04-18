@@ -42,12 +42,19 @@ class AlertServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args[0], "919999999999")
         self.assertIn("festival season", args[1])
 
+    @patch("app.services.alert_service.log_loan_consent_click")
     @patch("app.services.alert_service.query_store_last_language", return_value="english")
-    async def test_handle_loan_offer_button_replies_for_get_action(self, mock_language):
+    async def test_handle_loan_offer_button_replies_for_get_action(self, mock_language, mock_log):
         result = await handle_loan_offer_button("919999999999", "loan_offer:get:rice")
         self.assertEqual(result["language"], "english")
         self.assertIn("interest", result["ai_reply"].lower())
         mock_language.assert_called_once_with("919999999999")
+        mock_log.assert_called_once_with(
+            "919999999999",
+            source="low_stock_alert",
+            button_id="loan_offer:get:rice",
+            metadata={"action": "get", "item_id": "rice"},
+        )
 
     @patch("app.services.alert_service.log_loan_consent_click")
     @patch("app.services.alert_service.query_store_last_language", return_value="english")
