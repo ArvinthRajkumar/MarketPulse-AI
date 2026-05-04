@@ -49,7 +49,7 @@ MarketPulse AI helps kirana store owners:
 ```
 events              -> Immutable, append-only. Source of truth.
 inventory_state     -> Mutable. Derived from events.
-udhaar_ledger       -> Credit tracking per customer per store.
+udhaar              -> Credit tracking per customer per store.
 stores              -> Store metadata and config.
 ```
 
