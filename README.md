@@ -10,40 +10,57 @@ WhatsApp-native AI inventory assistant for Indian kirana store owners. Owners se
 MarketPulse AI/
 ├── app/
 │   ├── core/
-│   │   ├── config.py             ← Env vars, Groq client, startup validation
-│   │   └── prompts.py            ← LLM system prompts (classify + extract)
+│   │   └── config.py             ← Env vars, Groq client, startup validation
 │   ├── services/
-│   │   ├── message_processor.py  ← Main routing brain
+│   │   ├── message_processor.py  ← Main routing brain (LLM classify + extract)
 │   │   ├── message_understanding.py ← Language detection + reply-language parsing
 │   │   ├── formatters.py         ← Response text in 5 languages
 │   │   ├── audio_utils.py        ← Download, validate, transcribe voice notes
 │   │   ├── whatsapp_utils.py     ← Send messages/buttons, HMAC verification
 │   │   ├── alert_service.py      ← Low-stock alerts + loan offer buttons
-│   │   └── forecast_service.py   ← Reorder suggestions (avg consumption / Prophet)
+│   │   └── forecast_service.py   ← Reorder suggestions (Prophet + avg-consumption fallback)
 │   ├── storage/
 │   │   ├── database.py           ← All PostgreSQL queries, schema, event sourcing
-│   │   └── state_store.py        ← Pending clarification/confirmation state
+│   │   └── state_store.py        ← Pending clarification/confirmation state (DB-backed)
 │   ├── middleware/
-│   │   └── rate_limiter.py       ← Per-phone sliding-window rate limit
+│   │   └── rate_limiter.py       ← Per-phone sliding-window rate limit (Postgres-backed)
 │   ├── catalog/
-│   │   └── item_normalizer.py    ← 644-item product catalog, fuzzy matching
-│   └── utils/
-│       ├── input_utils.py        ← Sanitize input/output, prompt-injection detection
-│       └── language_utils.py     ← Script-based language heuristics
+│   │   └── item_normalizer.py    ← ~240-item product catalog, fuzzy matching
+│   ├── utils/
+│   │   ├── input_utils.py        ← Sanitize input/output, prompt-injection detection
+│   │   └── language_utils.py     ← Script-based language heuristics
+│   └── server.py                 ← FastAPI app + all HTTP endpoints
 ├── migrations/
-│   └── 001_fix_event_type_constraint_add_stores.sql
+│   ├── 001_fix_event_type_constraint_add_stores.sql
+│   └── 002_security_hardening.sql
 ├── scripts/
 │   ├── admin_tools.py            ← CLI: clear/show/seed/users/reset-all
 │   └── demo.py                   ← Interactive terminal demo (local dev)
-├── tests/                        ← 80 unit tests
-├── .github/workflows/
-│   └── deploy-lambda.yml         ← CI: test → build → deploy to Lambda
+├── tests/                        ← 195 unit tests across 9 files
+├── .github/
+│   ├── workflows/deploy-lambda.yml ← CI: test + audit → build → deploy
+│   └── dependabot.yml            ← Weekly pip + actions updates
 ├── lambda_handler.py             ← AWS Lambda entry point (Mangum)
 ├── main.py                       ← Local dev entry point (uvicorn)
 ├── requirements.txt
 ├── .env.example
 └── CLAUDE.md                     ← Claude Code project context
 ```
+
+---
+
+## Stack
+
+| Layer | Choice |
+|---|---|
+| WhatsApp API | Meta Cloud API (`graph.facebook.com/v22.0`) |
+| LLM | Groq — `llama-3.3-70b-versatile` (configurable via `GROQ_MODEL`) |
+| Speech-to-text | Sarvam AI — `saarika:v2.5` (configurable via `SARVAM_MODEL`) |
+| Forecasting | Facebook Prophet (optional) → average-consumption fallback |
+| Backend | FastAPI (async) + Mangum for Lambda |
+| Database | Supabase PostgreSQL (ap-south-1 / Mumbai) |
+| Compute | AWS Lambda (`marketpulse-ai`, Python 3.12, ap-south-1) |
+| Item matching | rapidfuzz against ~240-item catalog |
 
 ---
 
@@ -59,10 +76,12 @@ pip install -r requirements.txt
 
 ```bash
 cp .env.example .env
-# Fill in all required values
+# Fill in the required values
 ```
 
-Required vars: `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `DATABASE_URL`, `GROQ_API_KEY`, `SARVAM_API_KEY`.
+**Required** (`config.py:validate_runtime_config`): `DATABASE_URL`, `GROQ_API_KEY`, `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `VERIFY_TOKEN`.
+
+**Optional but commonly needed**: `SARVAM_API_KEY` (voice notes), `TEST_API_KEY` (enables `/test`), `ALERTS_API_KEY` (enables `/internal/low-stock-alerts`).
 
 Get `WHATSAPP_APP_SECRET` from **Meta Developer Console → App Settings → Basic → App Secret**.
 
@@ -86,18 +105,18 @@ Set the webhook URL in Meta Developer Console to `https://your-ngrok-url/webhook
 python scripts/demo.py
 ```
 
-Type messages like a kirana owner. Prefix with `voice:<url>` to test audio.
+Type messages like a kirana owner would. Prefix with `voice:<url>` to test audio.
 
 ---
 
 ## Admin CLI
 
-Requires `ADMIN_MODE=true` and `ADMIN_PHONE` in `.env`. All commands operate only on the admin phone number.
+Requires `ADMIN_MODE=true` and `ADMIN_PHONE` in `.env`. All single-store commands operate only on the admin phone number.
 
 ```bash
-ADMIN_MODE=true python scripts/admin_tools.py show   --phone +91XXXXXXXXXX
-ADMIN_MODE=true python scripts/admin_tools.py seed   --phone +91XXXXXXXXXX
-ADMIN_MODE=true python scripts/admin_tools.py clear  --phone +91XXXXXXXXXX
+ADMIN_MODE=true python scripts/admin_tools.py show       --phone +91XXXXXXXXXX
+ADMIN_MODE=true python scripts/admin_tools.py seed       --phone +91XXXXXXXXXX
+ADMIN_MODE=true python scripts/admin_tools.py clear      --phone +91XXXXXXXXXX
 ADMIN_MODE=true python scripts/admin_tools.py users
 ADMIN_MODE=true python scripts/admin_tools.py reset-all
 ```
@@ -109,38 +128,48 @@ ADMIN_MODE=true python scripts/admin_tools.py reset-all
 ### Architecture
 
 ```
-WhatsApp → API Gateway (tszmhnhy8l) → Lambda (marketpulse-ai, ap-south-1)
-                                           ↓
-                              FastAPI via Mangum (strips /prod)
-                                    ↙        ↘         ↘
-                            Supabase      Groq API   Sarvam API
-                           (PostgreSQL)    (LLM)      (STT)
+WhatsApp → API Gateway → Lambda (marketpulse-ai, ap-south-1)
+                                ↓
+                   FastAPI via Mangum (base path /prod)
+                         ↙        ↓         ↘
+                  Supabase    Groq API   Sarvam API
+                 (Postgres)    (LLM)      (STT)
 ```
 
-- **Runtime:** Python 3.12, 1024 MB RAM, 29 s timeout
+- **Runtime:** Python 3.12, x86_64
 - **Region:** ap-south-1 (Mumbai)
 - **DB:** Supabase PostgreSQL (ap-south-1)
+- **Deps strategy:** dependencies live in a Lambda Layer (`marketpulse-ai-deps`) keyed by `sha256(requirements.txt)`. App code ships as a thin ~100KB zip on every push.
 
-### Database tables
+### Database tables (9, all in `public` schema)
 
 | Table | Purpose |
 |---|---|
 | `events` | Append-only event log — source of truth |
-| `inventory_state` | Current stock per item per store |
+| `inventory_state` | Current stock per item per store (projection of events) |
 | `udhaar` | Credit ledger per customer per store |
-| `stores` | Store metadata (store_id = whatsapp number) |
-| `pending_clarifications` | In-progress item disambiguation |
-| `pending_confirmations` | Awaiting owner confirmation tap |
-| `processed_messages` | Deduplication log |
-| `rate_limit_log` | Sliding-window rate limit log |
-| `loan_consent_clicks` | Loan offer button tap log |
+| `stores` | Store metadata (`store_id` = WhatsApp number) |
+| `pending_clarifications` | In-progress item disambiguation state |
+| `pending_confirmations` | Awaiting owner "Confirm" tap |
+| `processed_messages` | WhatsApp `message_id` dedup log |
+| `rate_limit_log` | Per-phone sliding-window rate-limit log |
+| `loan_consent_clicks` | Low-stock-alert / working-capital button taps |
 
 ### CI/CD — GitHub Actions
 
-Every push to `main` runs `.github/workflows/deploy-lambda.yml`:
+[.github/workflows/deploy-lambda.yml](.github/workflows/deploy-lambda.yml) runs on every push to `main`, every PR targeting `main`, and `workflow_dispatch`:
 
-1. **Test** — installs deps, runs all 80 unit tests
-2. **Deploy** — builds `manylinux2014_x86_64` zip, uploads to Lambda, syncs env vars from secrets
+1. **`test` job** — installs deps (with pip cache), runs all 195 unit tests under `coverage`.
+2. **`security` job** (parallel, non-blocking) — `pip-audit` scans dependencies for CVEs.
+3. **`deploy` job** (push/dispatch only, after `test`) —
+   - Resolves the deps Lambda Layer by `sha256(requirements.txt)`. Hits cache or publishes a new layer version.
+   - Builds an app-only zip (`lambda_handler.py` + `app/`).
+   - Updates function code + environment + layer ARN.
+   - Verifies deployment by invoking once.
+
+PR runs and superseded branch runs cancel themselves via `concurrency`. Main-branch deploys never cancel.
+
+[.github/dependabot.yml](.github/dependabot.yml) opens weekly grouped PRs for pip + GitHub Actions updates.
 
 #### Required GitHub Secrets
 
@@ -152,37 +181,23 @@ Every push to `main` runs `.github/workflows/deploy-lambda.yml`:
 | `GROQ_API_KEY` | Groq API key |
 | `WHATSAPP_TOKEN` | Meta WhatsApp Cloud API bearer token |
 | `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp Business phone number ID |
-| `WHATSAPP_APP_SECRET` | Meta App Secret — **required**, missing value causes all webhooks to be rejected |
+| `WHATSAPP_APP_SECRET` | Meta App Secret — **required**; missing value causes all webhooks to be rejected |
 | `VERIFY_TOKEN` | Webhook verification token |
 | `DATABASE_URL` | PostgreSQL connection string |
 | `SARVAM_API_KEY` | Sarvam AI key for voice transcription |
 | `TEST_API_KEY` | API key for `/test` endpoint |
 | `ALERTS_API_KEY` | API key for `/internal/low-stock-alerts` |
+| `RESTOCK_LOAN_AMOUNT` | Optional, defaults to `10000` |
+| `WORKING_CAPITAL_LOAN_AMOUNT` | Optional, defaults to `50000` |
+| `LOAN_WAITLIST_URL` | Optional, falls back to placeholder if unset/empty |
 
-### Manual deploy (without CI)
-
-```bash
-mkdir -p build
-pip install -r requirements.txt -t build \
-  --platform manylinux2014_x86_64 \
-  --implementation cp --python-version 3.12 \
-  --only-binary=:all:
-cp lambda_handler.py build/
-cp -r app build/
-cd build && zip -r ../deploy.zip . -x '__pycache__/*' '*.pyc'
-aws lambda update-function-code \
-  --function-name marketpulse-ai \
-  --zip-file fileb://deploy.zip \
-  --region ap-south-1
-```
-
-### Lambda notes
+### Lambda runtime notes
 
 - `WHATSAPP_APP_SECRET` **must** be set — the app rejects all webhooks if it's missing (no bypass path).
-- All six critical env vars are validated at cold start (`validate_runtime_config()`). Missing any one causes a fast `RuntimeError` before the first request is handled.
+- Six critical env vars are validated at cold start (`config.py:validate_runtime_config`). Missing any one causes a fast `RuntimeError` before the first request is handled.
 - Sarvam transcription timeout is capped at 25 s to stay within the API Gateway 29 s hard limit.
-- Voice transcription + two Groq calls can approach the 29 s limit under slow network conditions. If voice traffic grows, move processing to a background queue.
-- Prophet forecasting is excluded from the Lambda package (too large). Falls back to average-consumption reorder estimates.
+- Voice transcription + two Groq calls can approach the 29 s limit on slow networks. If voice traffic grows, move processing to a background queue.
+- Prophet is `import`-guarded; if the wheel isn't in the layer, forecasting falls back to average-consumption logic.
 
 ---
 
@@ -190,11 +205,25 @@ aws lambda update-function-code \
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| `GET` | `/webhook` | Verify token | Meta webhook verification |
-| `POST` | `/webhook` | HMAC-SHA256 signature | Receive WhatsApp messages |
-| `POST` | `/test` | `X-API-Key` | Dev/test endpoint |
-| `POST` | `/internal/low-stock-alerts` | `X-API-Key` | Trigger low-stock alert scan |
-| `GET` | `/health` | None | Health check |
+| `GET` | `/webhook` | `hub.verify_token` query param vs `VERIFY_TOKEN` | Meta webhook verification handshake |
+| `POST` | `/webhook` | HMAC-SHA256 (`X-Hub-Signature-256`) vs `WHATSAPP_APP_SECRET` | Receive WhatsApp messages (text, audio, interactive button) |
+| `POST` | `/test` | `X-API-Key` vs `TEST_API_KEY` (endpoint disabled if unset) | Dev/test entry — runs the full message pipeline without WhatsApp |
+| `POST` | `/internal/low-stock-alerts` | `X-API-Key` vs `ALERTS_API_KEY` (endpoint disabled if unset) | Trigger a low-stock alert scan + dispatch |
+| `GET` | `/health` | None | Liveness probe + DB connectivity check |
+
+---
+
+## Database migrations
+
+```bash
+# 001 — Fix event_type CHECK constraint, add stores table
+psql "$DATABASE_URL" -f migrations/001_fix_event_type_constraint_add_stores.sql
+
+# 002 — Revoke anon/authenticated EXECUTE on rls_auto_enable; index FK columns
+psql "$DATABASE_URL" -f migrations/002_security_hardening.sql
+```
+
+Both migrations are idempotent and safe to re-run.
 
 ---
 
@@ -204,4 +233,17 @@ aws lambda update-function-code \
 python -m unittest discover -s tests -v
 ```
 
-80 tests covering: webhook routing, HMAC verification, message processing, language detection, formatting, rate limiting, audio validation, alert flows, forecast service, state store.
+**195 tests** across 9 files: webhook routing, HMAC verification, message processing, language detection, formatting, rate limiting, audio validation, alert flows, forecast service, state store, and end-to-end comprehensive scenarios. CI runs with coverage tracking — current threshold is non-blocking (set in `.github/workflows/deploy-lambda.yml`).
+
+---
+
+## Phase awareness
+
+| Phase | Trigger | ML approach |
+|---|---|---|
+| **Phase 1 (current)** | 0 – 500 stores | Rules engine + Facebook Prophet |
+| Phase 2 | ~500 stores | LightGBM |
+| Phase 3 | ~5,000 stores | Ensemble methods |
+| Phase 4 | ~50,000 stores | Neural approaches |
+
+Do not over-engineer for Phase 2+ unless explicitly scoped. See [CLAUDE.md](CLAUDE.md) for working-with-AI conventions on this codebase.
