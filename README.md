@@ -43,8 +43,7 @@ MarketPulse AI/
 ├── lambda_handler.py             ← AWS Lambda entry point (Mangum)
 ├── main.py                       ← Local dev entry point (uvicorn)
 ├── requirements.txt
-├── .env.example
-└── CLAUDE.md                     ← Claude Code project context
+└── .env.example
 ```
 
 ---
@@ -246,4 +245,4 @@ python -m unittest discover -s tests -v
 | Phase 3 | ~5,000 stores | Ensemble methods |
 | Phase 4 | ~50,000 stores | Neural approaches |
 
-Do not over-engineer for Phase 2+ unless explicitly scoped. See [CLAUDE.md](CLAUDE.md) for working-with-AI conventions on this codebase.
+Do not over-engineer for Phase 2+ unless explicitly scoped.
