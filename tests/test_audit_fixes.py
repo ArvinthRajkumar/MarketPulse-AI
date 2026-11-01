@@ -211,7 +211,7 @@ class WebhookFixTests(unittest.TestCase):
 class EndpointHardeningTests(unittest.TestCase):
     def test_non_object_json_bodies_get_400_not_500(self):
         with patch("app.server.init_db"), patch("app.server.cleanup_stale_pending_states", return_value=0), \
-             patch("app.server.TEST_API_KEY", "k"), patch("app.server.ALERTS_API_KEY", "k"):
+             patch("app.server.TEST_API_KEY", "k"), patch("app.server.ALERTS_API_KEY", "k"), patch("app.server.ENABLE_TEST_ENDPOINT", True):
             with TestClient(app) as client:
                 for path in ("/test", "/internal/low-stock-alerts", "/internal/inventory-fragments"):
                     for body in (b"not json", b"[1, 2]"):

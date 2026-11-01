@@ -206,7 +206,7 @@ PR runs and superseded branch runs cancel themselves via `concurrency`. Main-bra
 |---|---|---|---|
 | `GET` | `/webhook` | `hub.verify_token` query param vs `VERIFY_TOKEN` | Meta webhook verification handshake |
 | `POST` | `/webhook` | HMAC-SHA256 (`X-Hub-Signature-256`) vs `WHATSAPP_APP_SECRET` | Receive WhatsApp messages (text, audio, interactive button) |
-| `POST` | `/test` | `X-API-Key` vs `TEST_API_KEY` (endpoint disabled if unset) | Dev/test entry - runs the full message pipeline without WhatsApp |
+| `POST` | `/test` | `ENABLE_TEST_ENDPOINT=true` + `X-API-Key` vs `TEST_API_KEY` + `from_number` in `TEST_ALLOWED_NUMBERS` (disabled otherwise) | Dev/test entry - runs the full message pipeline without WhatsApp |
 | `POST` | `/internal/low-stock-alerts` | `X-API-Key` vs `ALERTS_API_KEY` (endpoint disabled if unset) | Trigger a low-stock alert scan + dispatch |
 | `POST` | `/internal/inventory-fragments` | `X-API-Key` vs `ALERTS_API_KEY` (endpoint disabled if unset) | Admin report of inventory rows that never matched a catalog item |
 | `GET` | `/health` | None | Liveness probe + DB connectivity check |

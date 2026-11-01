@@ -868,7 +868,7 @@ class MalformedWebhookTests(unittest.TestCase):
 
     def test_test_endpoint_rejects_missing_from_number(self):
         with test_client_context() as client, \
-             patch("app.server.TEST_API_KEY", "test-key"):
+             patch("app.server.TEST_API_KEY", "test-key"), patch("app.server.ENABLE_TEST_ENDPOINT", True):
             resp = client.post(
                 "/test",
                 json={"message": "rice 10 kg"},
@@ -878,7 +878,7 @@ class MalformedWebhookTests(unittest.TestCase):
 
     def test_test_endpoint_rejects_invalid_phone_number(self):
         with test_client_context() as client, \
-             patch("app.server.TEST_API_KEY", "test-key"):
+             patch("app.server.TEST_API_KEY", "test-key"), patch("app.server.ENABLE_TEST_ENDPOINT", True):
             resp = client.post(
                 "/test",
                 json={"message": "rice 10 kg", "from_number": "not-a-phone"},
@@ -888,7 +888,7 @@ class MalformedWebhookTests(unittest.TestCase):
 
     def test_test_endpoint_rejects_wrong_api_key(self):
         with test_client_context() as client, \
-             patch("app.server.TEST_API_KEY", "real-key"):
+             patch("app.server.TEST_API_KEY", "real-key"), patch("app.server.ENABLE_TEST_ENDPOINT", True):
             resp = client.post(
                 "/test",
                 json={"message": "rice 10 kg", "from_number": "919999999999"},

@@ -32,6 +32,13 @@ VERIFY_TOKEN = os.getenv("VERIFY_TOKEN")
 SARVAM_API_KEY = os.getenv("SARVAM_API_KEY")
 WHATSAPP_APP_SECRET = os.getenv("WHATSAPP_APP_SECRET", "")
 TEST_API_KEY = os.getenv("TEST_API_KEY", "")
+# /test runs the full pipeline and writes to the given store's data, so it is
+# off unless explicitly enabled, and then only for these numbers (digits only,
+# comma separated). An empty allowlist rejects every number.
+ENABLE_TEST_ENDPOINT = os.getenv("ENABLE_TEST_ENDPOINT", "").strip().lower() in {"1", "true", "yes"}
+TEST_ALLOWED_NUMBERS = frozenset(
+    n.strip().lstrip("+") for n in os.getenv("TEST_ALLOWED_NUMBERS", "").split(",") if n.strip()
+)
 ALERTS_API_KEY = os.getenv("ALERTS_API_KEY", "")
 WHATSAPP_API_VERSION = os.getenv("WHATSAPP_API_VERSION", "v22.0")
 SARVAM_MODEL = os.getenv("SARVAM_MODEL", "saarika:v2.5")

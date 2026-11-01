@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 
-from app.core.config import ALERTS_API_KEY, APP_TITLE, STALE_MESSAGE_MAX_AGE_SECONDS, TEST_API_KEY, VERIFY_TOKEN, logger
+from app.core.config import ALERTS_API_KEY, APP_TITLE, ENABLE_TEST_ENDPOINT, STALE_MESSAGE_MAX_AGE_SECONDS, TEST_ALLOWED_NUMBERS, TEST_API_KEY, VERIFY_TOKEN, logger
 from app.middleware.rate_limiter import is_rate_limited
 from app.services.alert_service import (
     LOAN_BUTTON_GET_PREFIX,
@@ -258,7 +258,7 @@ async def _json_object(request: Request) -> dict:
 
 @app.post("/test")
 async def test_message(request: Request):
-    if not TEST_API_KEY:
+    if not ENABLE_TEST_ENDPOINT or not TEST_API_KEY:
         raise HTTPException(status_code=403, detail="Test endpoint is disabled")
     provided_key = request.headers.get("X-API-Key", "")
     if not hmac.compare_digest(provided_key, TEST_API_KEY):
@@ -270,6 +270,9 @@ async def test_message(request: Request):
     raw_from = str(body.get("from_number", "")).strip()
     if not raw_from or not raw_from.lstrip("+").isdigit() or not (7 <= len(raw_from.lstrip("+")) <= 15):
         raise HTTPException(status_code=400, detail="from_number must be a valid phone number")
+    if raw_from.lstrip("+") not in TEST_ALLOWED_NUMBERS:
+        logger.warning("/test rejected a number outside TEST_ALLOWED_NUMBERS")
+        raise HTTPException(status_code=403, detail="from_number is not allowed")
     from_number = raw_from
 
     if audio_url:
