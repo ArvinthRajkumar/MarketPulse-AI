@@ -50,7 +50,7 @@ jobs:
       - run: pip install -r requirements.txt coverage
       - name: Run tests with coverage
         run: |
-          coverage run --source=app -m unittest discover -s tests -v
+          coverage run --source=app -m unittest discover -s tests -t . -v
           coverage report -m --skip-covered --fail-under=0
 
   # Blocks deploy: a known-vulnerable dependency must not reach Lambda. To ship

@@ -230,13 +230,15 @@ Both migrations are idempotent and safe to re-run.
 ## Testing
 
 ```bash
-python -m unittest discover -s tests -v
+python -m unittest discover -s tests -t . -v
 ```
+
+Run from the repo root with `-t .` so `tests/__init__.py` loads: it swaps in an offline DNS resolver, so the suite never makes network lookups.
 
 Unit tests cover webhook routing, HMAC, greetings, message processing, language detection, formatting, rate limiting, audio validation, alerts, forecasting and the state store. `tests/test_database_integration.py` runs against a real PostgreSQL and is skipped unless `TEST_DATABASE_URL` points at a disposable database:
 
 ```bash
-TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/marketpulse_test python -m unittest discover -s tests
+TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/marketpulse_test python -m unittest discover -s tests -t .
 ```
 
 CI runs both with coverage tracking; the coverage threshold is non-blocking (set in `.github/workflows/deploy-lambda.yml`).
