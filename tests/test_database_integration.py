@@ -161,6 +161,12 @@ class DatabaseIntegrationTests(unittest.TestCase):
         self.assertTrue(db.reserve_processed_message("wamid-1"))
         self.assertFalse(db.reserve_processed_message("wamid-1"))
 
+    def test_claim_reserved_message_once(self):
+        self.assertTrue(db.reserve_processed_message("wamid-voice"))
+        self.assertTrue(db.claim_reserved_message("wamid-voice"))
+        self.assertFalse(db.claim_reserved_message("wamid-voice"))
+        self.assertFalse(db.reserve_processed_message("wamid-voice"))
+
     def test_rate_limit_counts_per_phone(self):
         allowed = [db.check_and_increment_rate_limit("p1", 3, 60) for _ in range(5)]
         self.assertEqual(allowed, [True, True, True, False, False])

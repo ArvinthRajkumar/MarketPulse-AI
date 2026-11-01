@@ -259,6 +259,26 @@ def mark_processed_message(message_id: str):
         _release(conn)
 
 
+def claim_reserved_message(message_id: str) -> bool:
+    """Mark a reserved message processed; False if it already was. Used by the
+    async voice worker so a duplicate Lambda delivery does nothing."""
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE processed_messages
+                SET processed = TRUE, processed_at = now()
+                WHERE message_id = %s AND processed = FALSE
+                RETURNING message_id
+                """,
+                (message_id,),
+            )
+            return cur.fetchone() is not None
+    finally:
+        _release(conn)
+
+
 def release_processed_message(message_id: str):
     conn = get_connection()
     try:

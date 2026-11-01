@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from app.storage.database import (
+    claim_reserved_message,
     commit_pending_confirmation,
     delete_pending_clarification,
     delete_pending_confirmation,
@@ -106,6 +107,18 @@ class ProcessedMessageStore:
         self.processed[message_id] = None
         while len(self.processed) > self.max_items:
             del self.processed[next(iter(self.processed))]
+
+    def claim(self, message_id: str | None) -> bool:
+        """Take ownership of a reservation made by another invocation (the
+        webhook that queued a voice note). False if it was already processed."""
+        if not message_id:
+            return True
+        if self.use_database:
+            return claim_reserved_message(message_id)
+        if message_id in self.processed:
+            return False
+        self.mark_processed(message_id)
+        return True
 
     def release(self, message_id: str | None):
         if not message_id:

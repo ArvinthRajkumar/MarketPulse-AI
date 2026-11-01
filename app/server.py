@@ -1,3 +1,4 @@
+import asyncio
 import hmac
 import json
 import uuid
@@ -21,6 +22,7 @@ from app.services.alert_service import (
 )
 from app.services.audio_utils import AUDIO_FALLBACK, download_audio_from_url, download_whatsapp_audio, transcribe_audio_sarvam
 from app.services.formatters import build_unknown_reply
+from app.services.voice_jobs import enqueue_voice_note
 from app.services.message_processor import BUTTON_CONFIRM_ID, BUTTON_EDIT_ID, cancel_pending_event, confirm_pending_event, process_business_message
 from app.services.whatsapp_utils import is_safe_url, send_whatsapp_buttons, send_whatsapp_message, verify_webhook_signature
 from app.storage.database import cleanup_stale_pending_states, init_db, ping_db, query_fragmented_inventory_items, query_store_last_language
@@ -129,12 +131,27 @@ async def _process_message(message: dict) -> dict:
         logger.info("req=%s Skipping duplicate message_id=%s", request_id, message_id)
         return {"status": "ok", "deduplicated": True}
 
+    return await _respond(message, request_id)
+
+
+async def _respond(message: dict, request_id: str, *, in_worker: bool = False) -> dict:
+    """Handle a reserved message and send the reply. in_worker=True is the async
+    voice invocation: rate limiting already happened in the webhook."""
+    msg_type = message.get("type")
+    message_id = message.get("id")
+    from_number = message["from"]
     try:
-        if is_rate_limited(from_number):
-            lang = _store_language(from_number)
-            await _send_best_effort(from_number, _RATE_LIMIT_MESSAGES.get(lang, _RATE_LIMIT_MESSAGES["english"]))
-            processed_store.mark_processed(message_id)
-            return {"status": "ok", "rate_limited": True}
+        if not in_worker:
+            if is_rate_limited(from_number):
+                lang = _store_language(from_number)
+                await _send_best_effort(from_number, _RATE_LIMIT_MESSAGES.get(lang, _RATE_LIMIT_MESSAGES["english"]))
+                processed_store.mark_processed(message_id)
+                return {"status": "ok", "rate_limited": True}
+            # Voice notes leave the request path so the 29 s API Gateway limit
+            # cannot be hit; the reservation stays open until the worker runs.
+            if msg_type == "audio" and enqueue_voice_note(message, request_id):
+                logger.info("req=%s Voice note message_id=%s handed to async worker", request_id, message_id)
+                return {"status": "ok", "queued": True}
 
         if msg_type == "text":
             text = sanitize_input((message.get("text") or {}).get("body"))
@@ -172,6 +189,31 @@ async def _process_message(message: dict) -> dict:
             # Leave the reservation; cleanup releases it so a Meta retry can run.
             logger.error("req=%s Could not mark message_id=%s processed", request_id, message_id)
         return {"status": "ok", "error": True}
+
+
+async def process_voice_task(message: dict, request_id: str | None = None) -> dict:
+    """Async worker invocation for one voice note queued by the webhook."""
+    request_id = request_id or uuid.uuid4().hex[:12]
+    message_id = message.get("id")
+    # Lambda async delivery is at-least-once; claiming the reservation makes a
+    # duplicate delivery a no-op instead of a second reply.
+    if not processed_store.claim(message_id):
+        logger.info("req=%s Voice task for message_id=%s already handled", request_id, message_id)
+        return {"status": "ok", "deduplicated": True}
+    logger.info("req=%s Voice worker started message_id=%s store_id=%s", request_id, message_id, message.get("from"))
+    return await _respond(message, request_id, in_worker=True)
+
+
+def run_voice_task(event: dict) -> dict:
+    """Sync entry point for lambda_handler. Reuses the thread's event loop
+    (asyncio.run would close it and leave Mangum without one on the next
+    HTTP invocation in this container)."""
+    try:
+        loop = asyncio.get_event_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+    return loop.run_until_complete(process_voice_task(event["message"], event.get("request_id")))
 
 
 async def _handle_interactive(message: dict, from_number: str, request_id: str) -> dict:

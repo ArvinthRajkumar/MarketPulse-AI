@@ -66,7 +66,7 @@ Everything runs in **ap-south-1 (Mumbai)** so the round-trip stays close to the 
 
 ### Known limits we live with
 
-- API Gateway has a hard **29-second** request timeout. Timeouts in code are sized to stay inside this (Sarvam 12 s, Groq 6 s with 1 retry, DB pool checkout 5 s). If we ever need >29 s of synchronous work, voice processing has to move to a background queue (SQS + a worker Lambda).
+- API Gateway has a hard **29-second** request timeout. Timeouts in code are sized to stay inside this (Sarvam 12 s, Groq 6 s with 1 retry, DB pool checkout 5 s). Voice notes, the only path that could approach it, already run outside the request: the webhook async-invokes the same function (see README, Lambda runtime notes). We chose a self-invoke over SQS because it needs no new infrastructure beyond one IAM permission; move to SQS when we need buffering or replay at higher volume.
 - Lambda cold starts are ~600 ms with our layer. Acceptable for WhatsApp - humans wait seconds for replies anyway. Not acceptable if we ever expose a live API to a UI; revisit then.
 
 ---

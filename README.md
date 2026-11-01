@@ -196,7 +196,13 @@ Loan prompts (low-stock loan button, post-restock working capital offer, waitlis
 
 - `WHATSAPP_APP_SECRET` **must** be set - the app rejects all webhooks if it's missing (no bypass path).
 - Six critical env vars are validated at cold start (`config.py:validate_runtime_config`). Missing any one causes a fast `RuntimeError` before the first request is handled.
-- Timeouts are sized for the API Gateway 29 s limit: Sarvam 12 s, Groq 6 s with 1 retry, DB pool checkout 5 s. A voice note that hits every worst case can still exceed 29 s; the dedup reservation stops Meta's retry from double-processing, but if voice traffic grows, move processing to a background queue.
+- Voice notes do not run in the webhook request. The webhook reserves the message id, re-invokes the same Lambda asynchronously (`InvocationType=Event`, see `app/services/voice_jobs.py`) and returns 200 at once; the async invocation downloads, transcribes, runs the pipeline and replies, with the full Lambda timeout instead of API Gateway's 29 s. AWS setup this needs (outside the repo):
+  - execution role: `lambda:InvokeFunction` on the function's own ARN
+  - function timeout: at least 60 s
+  - async retries: 0 (the deploy sets this; the worker sends its own error reply)
+
+  If the async invoke fails (for example the permission is missing) the webhook logs an error and processes the voice note inline as before. Set `VOICE_PROCESSING=inline` to force inline. Locally (uvicorn) voice is always inline.
+- Text and button timeouts are sized for the API Gateway 29 s limit: Groq 6 s with 1 retry, DB pool checkout 5 s. Sarvam is capped at 12 s.
 - LLM calls per message: greeting 0, unknown or query 1 (classify), stock/udhaar write 2 (classify + JSON-mode extract).
 - Prophet is `import`-guarded; if the wheel isn't in the layer, forecasting falls back to average-consumption logic.
 

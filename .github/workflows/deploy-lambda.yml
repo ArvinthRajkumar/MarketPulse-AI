@@ -232,6 +232,19 @@ jobs:
           echo "Waiting for configuration update..."
           aws lambda wait function-updated --function-name marketpulse-ai
 
+      # Voice notes run in an async self-invocation (app/services/voice_jobs.py).
+      # The worker already sends its own error reply, so Lambda's automatic
+      # async retries would only duplicate messages. Non-fatal: the deploy
+      # user may lack lambda:PutFunctionEventInvokeConfig.
+      - name: Disable async retries for the voice worker
+        if: env.SKIP_DEPLOY != 'true'
+        run: |
+          aws lambda put-function-event-invoke-config \
+            --function-name marketpulse-ai \
+            --maximum-retry-attempts 0 \
+            --maximum-event-age-in-seconds 600 \
+            || echo "::warning::Could not set async retry config; set MaximumRetryAttempts=0 by hand"
+
       # The old check invoked with '{}', which Mangum cannot route; the
       # function errored but StatusCode was still 200, so it always "passed".
       # This sends a real API Gateway event for GET /health and fails the job
