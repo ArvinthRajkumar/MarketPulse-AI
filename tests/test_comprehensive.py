@@ -198,12 +198,33 @@ class WebhookSignatureTests(unittest.TestCase):
 # is_safe_url
 # ──────────────────────────────────────────────────────────────────────────────
 
+def _resolves_to(address):
+    family = 10 if ":" in address else 2
+    return patch("app.services.whatsapp_utils.socket.getaddrinfo", return_value=[(family, 1, 6, "", (address, 80))])
+
+
 class SafeUrlTests(unittest.TestCase):
     def test_public_https_allowed(self):
-        self.assertTrue(is_safe_url("https://example.com/audio.ogg"))
+        with _resolves_to("93.184.215.14"):
+            self.assertTrue(is_safe_url("https://example.com/audio.ogg"))
 
     def test_public_http_allowed(self):
-        self.assertTrue(is_safe_url("http://cdn.example.com/file.ogg"))
+        with _resolves_to("93.184.215.14"):
+            self.assertTrue(is_safe_url("http://cdn.example.com/file.ogg"))
+
+    def test_hostname_resolving_to_private_address_blocked(self):
+        for address in ("127.0.0.1", "169.254.169.254", "10.1.2.3", "::1", "fd00::1"):
+            with self.subTest(address=address), _resolves_to(address):
+                self.assertFalse(is_safe_url("http://innocent-looking.example/"))
+
+    def test_unresolvable_host_blocked(self):
+        with patch("app.services.whatsapp_utils.socket.getaddrinfo", side_effect=OSError("NXDOMAIN")):
+            self.assertFalse(is_safe_url("http://does-not-exist.example/"))
+
+    def test_numeric_encodings_of_loopback_blocked(self):
+        for url in ("http://2130706433/", "http://0x7f.0.0.1/", "http://[::ffff:127.0.0.1]/", "http://0/", "http://100.64.0.1/"):
+            with self.subTest(url=url):
+                self.assertFalse(is_safe_url(url))
 
     def test_localhost_blocked(self):
         self.assertFalse(is_safe_url("http://localhost:8000/evil"))

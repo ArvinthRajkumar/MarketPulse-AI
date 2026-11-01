@@ -208,6 +208,18 @@ class WebhookFixTests(unittest.TestCase):
         self.assertTrue(mock_send.call_args.args[1].startswith("மன்னிக்கவும்"))
 
 
+class EndpointHardeningTests(unittest.TestCase):
+    def test_non_object_json_bodies_get_400_not_500(self):
+        with patch("app.server.init_db"), patch("app.server.cleanup_stale_pending_states", return_value=0), \
+             patch("app.server.TEST_API_KEY", "k"), patch("app.server.ALERTS_API_KEY", "k"):
+            with TestClient(app) as client:
+                for path in ("/test", "/internal/low-stock-alerts", "/internal/inventory-fragments"):
+                    for body in (b"not json", b"[1, 2]"):
+                        with self.subTest(path=path, body=body):
+                            response = client.post(path, content=body, headers={"X-API-Key": "k", "Content-Type": "application/json"})
+                            self.assertEqual(response.status_code, 400)
+
+
 class WhatsAppSendErrorTests(unittest.IsolatedAsyncioTestCase):
     async def _send_with_response(self, status, body):
         response = httpx.Response(status, json=body, request=httpx.Request("POST", "https://graph.facebook.com"))

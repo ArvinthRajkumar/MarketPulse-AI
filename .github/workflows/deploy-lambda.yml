@@ -53,9 +53,10 @@ jobs:
           coverage run --source=app -m unittest discover -s tests -v
           coverage report -m --skip-covered --fail-under=0
 
+  # Blocks deploy: a known-vulnerable dependency must not reach Lambda. To ship
+  # an urgent fix past an unfixable advisory, add --ignore-vuln <ID> below.
   security:
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -68,7 +69,7 @@ jobs:
         run: pip-audit --requirement requirements.txt --strict
 
   deploy:
-    needs: test
+    needs: [test, security]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
 
@@ -219,10 +220,27 @@ jobs:
           echo "Waiting for configuration update..."
           aws lambda wait function-updated --function-name marketpulse-ai
 
+      # The old check invoked with '{}', which Mangum cannot route; the
+      # function errored but StatusCode was still 200, so it always "passed".
+      # This sends a real API Gateway event for GET /health and fails the job
+      # unless the app answers 200.
       - name: Verify deployment
         if: env.SKIP_DEPLOY != 'true'
         run: |
-          aws lambda invoke --function-name marketpulse-ai \
-            --payload '{}' /dev/null \
-            --query '{StatusCode:StatusCode}' 2>/dev/null \
-            && echo "Lambda invoke OK" || echo "::warning::Lambda invoke check failed"
+          set -euo pipefail
+          EVENT='{"resource":"/{proxy+}","path":"/prod/health","httpMethod":"GET","headers":{"Host":"smoke.test"},"multiValueHeaders":{"Host":["smoke.test"]},"queryStringParameters":null,"multiValueQueryStringParameters":null,"requestContext":{"resourcePath":"/{proxy+}","httpMethod":"GET","stage":"prod","identity":{"sourceIp":"127.0.0.1"}},"body":null,"isBase64Encoded":false}'
+          FUNCTION_ERROR=$(aws lambda invoke --function-name marketpulse-ai \
+            --cli-binary-format raw-in-base64-out \
+            --payload "$EVENT" response.json \
+            --query 'FunctionError' --output text)
+          cat response.json; echo
+          if [ "$FUNCTION_ERROR" != "None" ]; then
+            echo "::error::Lambda raised $FUNCTION_ERROR on /health"; exit 1
+          fi
+          STATUS=$(jq -r '.statusCode' response.json)
+          if [ "$STATUS" != "200" ]; then
+            echo "::error::/health returned $STATUS"; exit 1
+          fi
+          if [ "$(jq -r '.body | fromjson | .db' response.json)" != "true" ]; then
+            echo "::warning::/health reports the database as unreachable"
+          fi

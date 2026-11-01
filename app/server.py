@@ -61,7 +61,7 @@ def verify_webhook(request: Request):
     if (
         VERIFY_TOKEN
         and params.get("hub.mode") == "subscribe"
-        and params.get("hub.verify_token") == VERIFY_TOKEN
+        and hmac.compare_digest(params.get("hub.verify_token", ""), VERIFY_TOKEN)
     ):
         logger.info("Webhook verified")
         return PlainTextResponse(params.get("hub.challenge"))
@@ -243,6 +243,20 @@ def _is_stale_message(message_timestamp: int | None, max_age_seconds: int = STAL
     return age_seconds > max_age_seconds
 
 
+async def _json_object(request: Request) -> dict:
+    """Request body as a JSON object; 400 (not a 500 traceback) for anything else."""
+    raw = await request.body()
+    if not raw:
+        return {}
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Body must be JSON")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Body must be a JSON object")
+    return body
+
+
 @app.post("/test")
 async def test_message(request: Request):
     if not TEST_API_KEY:
@@ -251,9 +265,9 @@ async def test_message(request: Request):
     if not hmac.compare_digest(provided_key, TEST_API_KEY):
         raise HTTPException(status_code=403, detail="Invalid API key")
 
-    body = await request.json()
-    text = body.get("message", "")
-    audio_url = body.get("audio_url", "")
+    body = await _json_object(request)
+    text = str(body.get("message") or "")
+    audio_url = str(body.get("audio_url") or "")
     raw_from = str(body.get("from_number", "")).strip()
     if not raw_from or not raw_from.lstrip("+").isdigit() or not (7 <= len(raw_from.lstrip("+")) <= 15):
         raise HTTPException(status_code=400, detail="from_number must be a valid phone number")
@@ -288,8 +302,7 @@ async def trigger_low_stock_alerts(request: Request):
     if not hmac.compare_digest(provided_key, ALERTS_API_KEY):
         raise HTTPException(status_code=403, detail="Invalid API key")
 
-    body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
-    store_id = body.get("store_id") if isinstance(body, dict) else None
+    store_id = (await _json_object(request)).get("store_id")
     return await send_low_stock_alerts(store_id)
 
 
@@ -308,8 +321,7 @@ async def trigger_inventory_fragment_report(request: Request):
     if not hmac.compare_digest(provided_key, ALERTS_API_KEY):
         raise HTTPException(status_code=403, detail="Invalid API key")
 
-    body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
-    store_id = body.get("store_id") if isinstance(body, dict) else None
+    store_id = (await _json_object(request)).get("store_id")
     flagged = query_fragmented_inventory_items(store_id)
     return {
         "status": "ok",

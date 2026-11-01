@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
+import socket
 from urllib.parse import urlparse
 
 import httpx
@@ -27,25 +29,30 @@ def verify_webhook_signature(payload: bytes, signature: str) -> bool:
 
 
 def is_safe_url(url: str) -> bool:
+    """Allow only http(s) URLs whose host resolves exclusively to public addresses.
+
+    The old check compared hostname prefixes as strings, so 2130706433,
+    0x7f.0.0.1, [::ffff:127.0.0.1], [fd00::1], 100.64.0.1 and any DNS name
+    pointing at 127.0.0.1 or 169.254.169.254 all passed. Resolving and checking
+    every address closes those. A DNS rebind between this check and the fetch
+    is still possible; the only caller is the API-key protected /test endpoint
+    and httpx does not follow redirects.
+    """
     parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return False
-    hostname = (parsed.hostname or "").lower()
-    # Block loopback and unspecified addresses (IPv4 and IPv6).
-    # urlparse strips brackets from IPv6, so hostname for [::1] is "::1"
-    # and for [::] is "::".
-    if hostname in ("localhost", "0.0.0.0", "::1", "::", ""):
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        infos = socket.getaddrinfo(parsed.hostname, port, proto=socket.IPPROTO_TCP)
+    except (OSError, ValueError, UnicodeError):
         return False
-    if hostname.startswith(("127.", "169.254.", "10.", "192.168.")):
-        return False
-    if hostname.startswith("172."):
-        try:
-            second_octet = int(hostname.split(".")[1])
-            if 16 <= second_octet <= 31:
-                return False
-        except (IndexError, ValueError):
+    for info in infos:
+        address = ipaddress.ip_address(info[4][0].split("%")[0])
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+            address = address.ipv4_mapped
+        if not address.is_global or address.is_multicast:
             return False
-    return True
+    return bool(infos)
 
 
 async def send_whatsapp_message(to: str, text: str):
