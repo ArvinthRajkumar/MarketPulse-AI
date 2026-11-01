@@ -65,6 +65,91 @@ class MessageProcessorTests(unittest.TestCase):
         self.assertEqual(pending_confirmation_store.data["user-3"]["input_language"], "english")
 
     @patch("app.services.message_processor.save_event")
+    @patch("app.services.message_processor.groq_client")
+    @patch("app.services.message_processor.understand_message")
+    def test_extract_failure_reprompts_instead_of_blank_confirmation(self, mock_understand, mock_groq, mock_save_event):
+        """Groq classifies 'restock' fine, but the follow-up extract call blows up
+        (timeout/etc). Previously this staged a Confirm button over empty
+        extracted_data — tapping Confirm wrote an event row but never touched
+        inventory_state, so the owner saw 'Saved!' for a no-op write. It should
+        instead re-prompt and never stage or save anything."""
+        mock_understand.return_value = MessageUnderstanding("english", "tamil", "rice came today")
+        mock_groq.chat.completions.create.side_effect = [
+            _groq_response("restock"),
+            Exception("Groq timeout"),
+        ]
+        result = process_business_message("rice came today, reply in tamil", "user-6")
+        self.assertEqual(result["event_type"], "restock")
+        self.assertEqual(result["extracted_data"], {})
+        self.assertNotIn("needs_confirmation", result)
+        self.assertNotIn("Saved", result["ai_reply"])
+        mock_save_event.assert_not_called()
+        self.assertNotIn("user-6", pending_confirmation_store.data)
+
+    @patch("app.services.message_processor.save_event")
+    @patch("app.services.message_processor.groq_client")
+    @patch("app.services.message_processor.understand_message")
+    def test_extract_empty_items_reprompts_for_sale_type(self, mock_understand, mock_groq, mock_save_event):
+        """Same bug, different CONFIRMABLE_EVENT_TYPE and a different failure shape:
+        the extract call succeeds but Groq hallucinates an empty items list. Confirms
+        the fix isn't restock-specific and also covers the non-exception case."""
+        mock_understand.return_value = MessageUnderstanding("english", "english", "sold something today")
+        mock_groq.chat.completions.create.side_effect = [
+            _groq_response("sale"),
+            _groq_response('{"reply":"Okay, noted!","event_type":"sale","extracted_data":{"items":[]}}'),
+        ]
+        result = process_business_message("sold something today", "user-7")
+        self.assertEqual(result["event_type"], "sale")
+        self.assertEqual(result["extracted_data"], {})
+        self.assertNotIn("needs_confirmation", result)
+        mock_save_event.assert_not_called()
+        self.assertNotIn("user-7", pending_confirmation_store.data)
+
+    @patch("app.services.message_processor.groq_client")
+    @patch("app.services.message_processor.understand_message")
+    def test_compound_message_drops_subevents_with_no_usable_data(self, mock_understand, mock_groq):
+        """Compound extraction returns two sub-events; the second has empty items
+        (same failure shape as the single-event bug). It must be dropped from the
+        staged confirmation rather than offered as a no-op Confirm."""
+        mock_understand.return_value = MessageUnderstanding("english", "english", "rice came and sold something")
+        mock_groq.chat.completions.create.side_effect = [
+            _groq_response("compound"),
+            _groq_response(
+                '{"reply":"Noted both!","events":['
+                '{"event_type":"restock","extracted_data":{"items":[{"name":"rice","quantity":10,"unit":"kg"}]}},'
+                '{"event_type":"sale","extracted_data":{"items":[]}}'
+                "]}"
+            ),
+        ]
+        result = process_business_message("rice came and sold something", "user-8")
+        self.assertTrue(result["needs_confirmation"])
+        staged_events = pending_confirmation_store.data["user-8"]["events"]
+        self.assertEqual(len(staged_events), 1)
+        self.assertEqual(staged_events[0]["event_type"], "restock")
+
+    @patch("app.services.message_processor.save_event")
+    @patch("app.services.message_processor.groq_client")
+    @patch("app.services.message_processor.understand_message")
+    def test_compound_message_reprompts_when_all_subevents_lack_data(self, mock_understand, mock_groq, mock_save_event):
+        """If every sub-event in a compound message lacks usable data, nothing should
+        be staged or saved — same non-negotiable constraint as the single-event path."""
+        mock_understand.return_value = MessageUnderstanding("english", "english", "rice came and something sold")
+        mock_groq.chat.completions.create.side_effect = [
+            _groq_response("compound"),
+            _groq_response(
+                '{"reply":"Noted!","events":['
+                '{"event_type":"restock","extracted_data":{"items":[]}},'
+                '{"event_type":"sale","extracted_data":{"items":[]}}'
+                "]}"
+            ),
+        ]
+        result = process_business_message("rice came and something sold", "user-9")
+        self.assertEqual(result["event_type"], "unknown")
+        self.assertNotIn("needs_confirmation", result)
+        mock_save_event.assert_not_called()
+        self.assertNotIn("user-9", pending_confirmation_store.data)
+
+    @patch("app.services.message_processor.save_event")
     def test_confirm_pending_event_saves_staged_payload_and_triggers_flows(self, mock_save_event):
         pending_confirmation_store.data["user-4"] = {
             "raw_content": "rice came today",

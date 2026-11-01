@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
+from app.catalog.item_normalizer import get_brand_owner, get_category
 from app.core.config import LOW_STOCK_ALERT_COOLDOWN_HOURS, LOW_STOCK_ALERT_DAYS, LOW_STOCK_THRESHOLD_QTY, PENDING_STATE_TTL_HOURS, logger, validate_runtime_config
 
 load_dotenv()
@@ -971,6 +972,42 @@ def query_low_stock_alert_candidates(store_id: str | None = None) -> list[dict[s
             return filtered
     finally:
         _release(conn)
+
+
+def query_fragmented_inventory_items(store_id: str | None = None) -> list[dict[str, Any]]:
+    """Flag inventory_state rows whose item_normalised never resolved to a real
+    catalog entry — get_category()/get_brand_owner() default to 'other'/None
+    for any id absent from ITEM_CATALOG (see item_normalizer.get_item_info,
+    the only place category='other' is ever produced). These are the likely
+    artifacts of the pre-fix normalize_item() bug, which minted raw,
+    unrecognized text as a fake canonical_id instead of asking for
+    clarification — each one is a probable duplicate line item silently
+    fragmenting a store owner's real inventory.
+
+    category/brand_owner aren't persisted columns on inventory_state, so this
+    filters in Python against the catalog rather than in SQL.
+    """
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            sql = """
+                SELECT store_id, item_normalised, estimated_qty, qty_unit, status, last_updated
+                FROM inventory_state
+            """
+            params: list[Any] = []
+            if store_id:
+                sql += " WHERE store_id = %s"
+                params.append(store_id)
+            sql += " ORDER BY store_id, last_updated DESC"
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+    finally:
+        _release(conn)
+
+    return [
+        row for row in rows
+        if get_category(row["item_normalised"]) == "other" and get_brand_owner(row["item_normalised"]) is None
+    ]
 
 
 def mark_low_stock_alert_sent(store_id: str, item_normalised: str, estimated_qty: float | None):

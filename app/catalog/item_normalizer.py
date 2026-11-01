@@ -2493,13 +2493,85 @@ CONFIDENT_SCORE = 80
 CLARIFY_SCORE = 50
 
 
+def _build_item_clarification(original_text: str, options: list[str]) -> dict:
+    """Build a needs_clarification response.
+
+    With `options` (1-3 candidates, the 50-79 confidence tier): asks the owner
+    to confirm one of the suggested matches by number.
+
+    With `options` empty (the <50 confidence "no match" tier, or a degenerate
+    empty catalog): there is nothing worth suggesting, so this instead tells
+    the owner the item wasn't recognized and asks them to resend it. Either
+    way, no canonical_id is minted here — the caller must wait for a resolved
+    clarification (see resolve_clarification) or a fresh, recognizable message
+    before anything gets normalized or written to inventory_state.
+    """
+    stripped = original_text.strip()
+
+    if not options:
+        return {
+            "needs_clarification": True,
+            "original_text": stripped,
+            "question_tamil": f"'{stripped}' எந்த பொருள்னு எனக்கு புரியல. தயவுசெய்து சரியான பொருள் பேரை மறுபடியும் அனுப்புங்க.",
+            "question_hindi": f"'{stripped}' कौनसा आइटम है समझ नहीं आया। कृपया सही आइटम का नाम दोबारा भेजिए।",
+            "question_telugu": f"'{stripped}' ఏ వస్తువో నాకు అర్థం కాలేదు. దయచేసి సరైన వస్తువు పేరును మళ్ళీ పంపండి.",
+            "question_kannada": f"'{stripped}' ಯಾವ ವಸ್ತು ಅಂತ ನನಗೆ ಅರ್ಥ ಆಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಸರಿಯಾದ ವಸ್ತುವಿನ ಹೆಸರನ್ನು ಮತ್ತೆ ಕಳಿಸಿ.",
+            "question_english": f"I couldn't recognize '{stripped}' as an item. Please resend the correct item name.",
+            "options": [],
+        }
+
+    options_text_tamil = "\n".join(
+        f"{i}. {ITEM_CATALOG.get(o, {}).get('display_tamil', o)}"
+        for i, o in enumerate(options, 1)
+    )
+    options_text_hindi = "\n".join(
+        f"{i}. {ITEM_CATALOG.get(o, {}).get('display_hindi', o)}"
+        for i, o in enumerate(options, 1)
+    )
+    options_text_telugu = "\n".join(
+        f"{i}. {ITEM_CATALOG.get(o, {}).get('display_telugu', ITEM_CATALOG.get(o, {}).get('display_english', o))}"
+        for i, o in enumerate(options, 1)
+    )
+    options_text_english = "\n".join(
+        f"{i}. {ITEM_CATALOG.get(o, {}).get('display_english', o)}"
+        for i, o in enumerate(options, 1)
+    )
+    options_text_kannada = "\n".join(
+        f"{i}. {_KANNADA_DISPLAY.get(o, ITEM_CATALOG.get(o, {}).get('display_english', o))}"
+        for i, o in enumerate(options, 1)
+    )
+
+    first_tamil = ITEM_CATALOG.get(options[0], {}).get("display_tamil", options[0])
+    first_hindi = ITEM_CATALOG.get(options[0], {}).get("display_hindi", options[0])
+    first_english = ITEM_CATALOG.get(options[0], {}).get("display_english", options[0])
+    first_telugu = ITEM_CATALOG.get(options[0], {}).get("display_telugu",
+                   ITEM_CATALOG.get(options[0], {}).get("display_english", options[0]))
+    first_kannada = _KANNADA_DISPLAY.get(options[0],
+                    ITEM_CATALOG.get(options[0], {}).get("display_english", options[0]))
+
+    return {
+        "needs_clarification": True,
+        "original_text": stripped,
+        "question_tamil": f"நீங்கள் சொல்வது '{first_tamil}'-ஆ? நம்பர் சொல்லுங்க:\n{options_text_tamil}",
+        "question_hindi": f"आप '{first_hindi}' बोल रहे हैं? नंबर बताइए:\n{options_text_hindi}",
+        "question_telugu": f"మీరు చెప్పింది '{first_telugu}'-ఆ? నంబర్ చెప్పండి:\n{options_text_telugu}",
+        "question_kannada": f"ನೀವು ಹೇಳಿದ್ದು '{first_kannada}'-ಆ? ನಂಬರ್ ಹೇಳಿ:\n{options_text_kannada}",
+        "question_english": f"Did you mean '{first_english}'? Reply with a number:\n{options_text_english}",
+        "options": options,
+    }
+
+
 def normalize_item(text: str) -> str | dict:
     """Normalize an item name to its canonical item_id.
 
     Returns:
         str: canonical_id when match confidence >= 80%
-        dict: clarification object when confidence is 50-79%
-        str: original text when no reasonable match found
+        dict: clarification object when confidence is < 80% — either a
+              suggestion to confirm (50-79%, options non-empty) or a plain
+              "I didn't recognize this, please resend" prompt (< 50%, options
+              empty). Never silently returns unrecognized raw text as a
+              canonical_id — doing so used to fragment inventory_state with a
+              brand-new "item" per garbled name.
     """
     if not text:
         return text
@@ -2523,79 +2595,34 @@ def normalize_item(text: str) -> str | dict:
         limit=5,
     )
 
-    if not results:
-        return text.strip()
+    # process.extract has no score_cutoff, so `results` is only empty when
+    # ITEM_MAPPINGS itself is empty — that's a degenerate catalog state, not a
+    # real "no match" outcome. The single, correctly-labeled "no match" path
+    # is the score < CLARIFY_SCORE branch at the bottom of this function.
+    if results:
+        best_key, best_score, _ = results[0]
 
-    best_key, best_score, _ = results[0]
+        # High confidence — return directly
+        if best_score >= CONFIDENT_SCORE:
+            return ITEM_MAPPINGS[best_key]
 
-    # High confidence — return directly
-    if best_score >= CONFIDENT_SCORE:
-        return ITEM_MAPPINGS[best_key]
+        # Medium confidence — suggest candidates, ask the owner to confirm
+        if best_score >= CLARIFY_SCORE:
+            seen = set()
+            options = []
+            for key, score, _ in results:
+                cid = ITEM_MAPPINGS[key]
+                if cid not in seen and score >= CLARIFY_SCORE:
+                    seen.add(cid)
+                    options.append(cid)
+                if len(options) >= 3:
+                    break
+            return _build_item_clarification(text, options)
 
-    # Medium confidence — need clarification
-    if best_score >= CLARIFY_SCORE:
-        # Collect unique canonical_ids from top matches
-        seen = set()
-        options = []
-        for key, score, _ in results:
-            cid = ITEM_MAPPINGS[key]
-            if cid not in seen and score >= CLARIFY_SCORE:
-                seen.add(cid)
-                options.append(cid)
-            if len(options) >= 3:
-                break
-
-        # Build display strings for options
-        option_displays = []
-        for i, opt in enumerate(options, 1):
-            info = ITEM_CATALOG.get(opt, {})
-            tamil = info.get("display_tamil", opt)
-            hindi = info.get("display_hindi", opt)
-            option_displays.append(f"{i}. {tamil} / {hindi}")
-
-        options_text_tamil = "\n".join(
-            f"{i}. {ITEM_CATALOG.get(o, {}).get('display_tamil', o)}"
-            for i, o in enumerate(options, 1)
-        )
-        options_text_hindi = "\n".join(
-            f"{i}. {ITEM_CATALOG.get(o, {}).get('display_hindi', o)}"
-            for i, o in enumerate(options, 1)
-        )
-
-        first_tamil = ITEM_CATALOG.get(options[0], {}).get("display_tamil", options[0])
-        first_hindi = ITEM_CATALOG.get(options[0], {}).get("display_hindi", options[0])
-        first_english = ITEM_CATALOG.get(options[0], {}).get("display_english", options[0])
-        first_telugu = ITEM_CATALOG.get(options[0], {}).get("display_telugu",
-                       ITEM_CATALOG.get(options[0], {}).get("display_english", options[0]))
-        first_kannada = _KANNADA_DISPLAY.get(options[0],
-                        ITEM_CATALOG.get(options[0], {}).get("display_english", options[0]))
-
-        options_text_telugu = "\n".join(
-            f"{i}. {ITEM_CATALOG.get(o, {}).get('display_telugu', ITEM_CATALOG.get(o, {}).get('display_english', o))}"
-            for i, o in enumerate(options, 1)
-        )
-        options_text_english = "\n".join(
-            f"{i}. {ITEM_CATALOG.get(o, {}).get('display_english', o)}"
-            for i, o in enumerate(options, 1)
-        )
-        options_text_kannada = "\n".join(
-            f"{i}. {_KANNADA_DISPLAY.get(o, ITEM_CATALOG.get(o, {}).get('display_english', o))}"
-            for i, o in enumerate(options, 1)
-        )
-
-        return {
-            "needs_clarification": True,
-            "original_text": text.strip(),
-            "question_tamil": f"நீங்கள் சொல்வது '{first_tamil}'-ஆ? நம்பர் சொல்லுங்க:\n{options_text_tamil}",
-            "question_hindi": f"आप '{first_hindi}' बोल रहे हैं? नंबर बताइए:\n{options_text_hindi}",
-            "question_telugu": f"మీరు చెప్పింది '{first_telugu}'-ఆ? నంబర్ చెప్పండి:\n{options_text_telugu}",
-            "question_kannada": f"ನೀವು ಹೇಳಿದ್ದು '{first_kannada}'-ಆ? ನಂಬರ್ ಹೇಳಿ:\n{options_text_kannada}",
-            "question_english": f"Did you mean '{first_english}'? Reply with a number:\n{options_text_english}",
-            "options": options,
-        }
-
-    # No reasonable match
-    return text.strip()
+    # No reasonable match (score < CLARIFY_SCORE, or an empty catalog). Do NOT
+    # mint a canonical_id from unrecognized text — ask the owner to confirm or
+    # resend instead of silently fragmenting inventory_state.
+    return _build_item_clarification(text, [])
 
 
 def resolve_clarification(choice: str, options: list[str]) -> str | None:

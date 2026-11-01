@@ -206,6 +206,58 @@ def build_confirmation_text(*, event_type: str, extracted_data: dict, language: 
     return "\n".join(lines)
 
 
+_RETRY_ITEM_EXAMPLE = {
+    "tamil": "'ஆட்டா 10 பொதி வந்துச்சு' மாதிரி",
+    "hindi": "'आटा 10 पैकेट आया' जैसे",
+    "telugu": "'ఆటా 10 ప్యాకెట్లు వచ్చింది' లాగా",
+    "kannada": "'ಹಿಟ್ಟು 10 ಪ್ಯಾಕೆಟ್ ಬಂತು' ಹಾಗೆ",
+    "english": "'restock 10 bags atta'",
+}
+
+_RETRY_UDHAAR_EXAMPLE = {
+    "tamil": "'ரவி 200 ரூபாய் கடன் வாங்கினார்' மாதிரி",
+    "hindi": "'रवि ने 200 रुपये उधार लिया' जैसे",
+    "telugu": "'రవి 200 రూపాయలు అప్పు తీసుకున్నాడు' లాగా",
+    "kannada": "'ರವಿ 200 ರೂಪಾಯಿ ಸಾಲ ತೆಗೆದುಕೊಂಡರು' ಹಾಗೆ",
+    "english": "'Ravi took 200 rupees on credit'",
+}
+
+_RETRY_MISSING_UDHAAR = {
+    "tamil": "பெயரும் தொகையும்",
+    "hindi": "नाम और राशि",
+    "telugu": "పేరు మరియు మొత్తం",
+    "kannada": "ಹೆಸರು ಮತ್ತು ಮೊತ್ತ",
+    "english": "the customer name and amount",
+}
+
+_RETRY_MISSING_ITEM = {
+    "tamil": "பொருளும் அளவும்",
+    "hindi": "आइटम और मात्रा",
+    "telugu": "వస్తువు మరియు పరిమాణం",
+    "kannada": "ವಸ್ತು ಮತ್ತು ಪ್ರಮಾಣ",
+    "english": "the item and quantity",
+}
+
+
+def build_extraction_retry_reply(event_type: str, language: str) -> str:
+    """Ask the owner to resend with clearer details instead of showing a Confirm
+    button built from empty extracted_data, which would silently save a no-op
+    event (event row written, but no inventory/udhaar state actually changes)."""
+    is_udhaar = event_type in {"udhaar_given", "udhaar_collected"}
+    example_map = _RETRY_UDHAAR_EXAMPLE if is_udhaar else _RETRY_ITEM_EXAMPLE
+    missing_map = _RETRY_MISSING_UDHAAR if is_udhaar else _RETRY_MISSING_ITEM
+    example = example_map.get(language, example_map["english"])
+    missing = missing_map.get(language, missing_map["english"])
+    replies = {
+        "tamil": f"அண்ணா, என்ன பதிவு பண்ணனும்னு புரிஞ்சது, ஆனா {missing} தெளிவா கிடைக்கலை. {example} தயவுசெய்து மறுபடியும் அனுப்புங்க.",
+        "hindi": f"भाई, क्या दर्ज करना है ये समझ गया, पर {missing} साफ नहीं मिली। {example} दोबारा भेजो।",
+        "telugu": f"అన్నా, ఏం నమోదు చేయాలో అర్థమైంది, కానీ {missing} స్పష్టంగా రాలేదు. {example} మళ్ళీ పంపండి.",
+        "kannada": f"ಅಣ್ಣ, ಏನು ನಮೂದಿಸಬೇಕು ಅಂತ ಅರ್ಥ ಆಯ್ತು, ಆದರೆ {missing} ಸ್ಪಷ್ಟವಾಗಿ ಸಿಗಲಿಲ್ಲ. {example} ಮತ್ತೆ ಕಳಿಸಿ.",
+        "english": f"I understood you want to log something, but couldn't catch {missing} clearly. Could you resend it like: {example}?",
+    }
+    return replies.get(language, replies["english"])
+
+
 def build_compound_confirmation_text(*, events: list[dict], language: str) -> str:
     headers = {
         "tamil": "இந்த இரண்டு பதிவுகளையும் சேமிக்க உறுதி செய்யுங்க:",

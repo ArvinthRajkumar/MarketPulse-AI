@@ -123,7 +123,8 @@ def cmd_show(phone: str) -> None:
             last_date = row.get("last_transaction_date")
             last_type = row.get("last_transaction_type") or ""
             last_str = f"{last_date.strftime('%Y-%m-%d')} ({last_type})" if last_date else last_type
-            print(f"{_fmt(row['customer_name'], 25)} | {_fmt(f'{row[\"balance\"]:g}', 10)} | {last_str}")
+            balance_str = f"{row['balance']:g}"
+            print(f"{_fmt(row['customer_name'], 25)} | {_fmt(balance_str, 10)} | {last_str}")
     else:
         print("(no outstanding balances)")
 
@@ -255,6 +256,29 @@ def cmd_users() -> None:
     print(f"\nTotal users: {len(rows)}")
 
 
+def cmd_fragments(phone: str | None = None) -> None:
+    from app.storage.database import query_fragmented_inventory_items
+
+    rows = query_fragmented_inventory_items(phone)
+    if not rows:
+        print("No fragmented/unrecognized inventory items found." + (f" ({phone})" if phone else ""))
+        return
+
+    print(f"\n=== UNRECOGNIZED INVENTORY ITEMS{f' ({phone})' if phone else ''} ===")
+    print("These item_normalised values aren't in ITEM_CATALOG — likely garbled")
+    print("names that fragmented into duplicate line items (pre-fix normalize_item bug).\n")
+    print(f"{_fmt('store_id', 20)} | {_fmt('item_normalised', 25)} | {_fmt('qty', 12)} | last updated")
+    print("-" * 90)
+    for row in rows:
+        qty = row.get("estimated_qty")
+        unit = row.get("qty_unit") or ""
+        qty_str = f"{qty:g} {unit}".strip() if qty is not None else ""
+        updated = row.get("last_updated")
+        updated_str = updated.strftime("%Y-%m-%d %H:%M") if updated else ""
+        print(f"{_fmt(row['store_id'], 20)} | {_fmt(row['item_normalised'], 25)} | {_fmt(qty_str, 12)} | {updated_str}")
+    print(f"\nTotal flagged: {len(rows)}")
+
+
 def cmd_reset_all() -> None:
     print("⚠️  This will DELETE ALL DATA for ALL users. Type CONFIRM to proceed: ", end="")
     answer = input().strip()
@@ -284,6 +308,8 @@ Commands:
   show        Show inventory, udhaar, and recent events for a store
   seed        Clear and insert demo data for a store
   users       List all users and their event counts
+  fragments   Flag inventory_state rows never resolved to a real catalog item
+              (likely duplicates from the pre-fix normalize_item bug)
   reset-all   Delete ALL data for ALL users (requires CONFIRM)
 
 Usage:
@@ -291,6 +317,7 @@ Usage:
   python admin_tools.py show --phone +91XXXXXXXXXX
   python admin_tools.py seed --phone +91XXXXXXXXXX
   python admin_tools.py users
+  python admin_tools.py fragments [--phone +91XXXXXXXXXX]
   python admin_tools.py reset-all
 
 Requires ADMIN_MODE=true and ADMIN_PHONE in .env.
@@ -301,7 +328,7 @@ Commands with --phone only work for ADMIN_PHONE; other numbers are rejected.
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="admin_tools", add_help=False)
-    parser.add_argument("command", nargs="?", choices=["clear", "show", "seed", "users", "reset-all"])
+    parser.add_argument("command", nargs="?", choices=["clear", "show", "seed", "users", "fragments", "reset-all"])
     parser.add_argument("--phone", help="Store phone number (e.g. +919876543210)")
     args, _ = parser.parse_known_args()
 
@@ -318,6 +345,11 @@ def main() -> None:
             {"clear": cmd_clear, "show": cmd_show, "seed": cmd_seed}[args.command](args.phone)
         elif args.command == "users":
             cmd_users()
+        elif args.command == "fragments":
+            # Cross-store audit, same privilege tier as `users` — --phone here
+            # is an optional filter, not restricted to ADMIN_PHONE like
+            # clear/show/seed (which touch a single store's own data).
+            cmd_fragments(args.phone)
         elif args.command == "reset-all":
             cmd_reset_all()
     except Exception as exc:

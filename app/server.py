@@ -22,7 +22,7 @@ from app.services.alert_service import (
 from app.services.audio_utils import AUDIO_FALLBACK, cleanup_audio, download_audio_from_url, download_whatsapp_audio, transcribe_audio_sarvam
 from app.services.message_processor import BUTTON_CONFIRM_ID, BUTTON_EDIT_ID, cancel_pending_event, confirm_pending_event, process_business_message
 from app.services.whatsapp_utils import is_safe_url, send_whatsapp_buttons, send_whatsapp_message, verify_webhook_signature
-from app.storage.database import cleanup_stale_pending_states, init_db, ping_db, query_store_last_language
+from app.storage.database import cleanup_stale_pending_states, init_db, ping_db, query_fragmented_inventory_items, query_store_last_language
 from app.storage.state_store import processed_store
 from app.utils.input_utils import sanitize_input, sanitize_output
 
@@ -285,6 +285,41 @@ async def trigger_low_stock_alerts(request: Request):
     body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
     store_id = body.get("store_id") if isinstance(body, dict) else None
     return await send_low_stock_alerts(store_id)
+
+
+@app.post("/internal/inventory-fragments")
+async def trigger_inventory_fragment_report(request: Request):
+    """Admin-facing report (not sent to store owners): inventory_state rows
+    that never resolved to a real catalog item (category='other',
+    brand_owner=None) — likely duplicate line items created by the pre-fix
+    normalize_item() bug in app/catalog/item_normalizer.py. Meant to be polled
+    by an external scheduler or curled on demand; same auth pattern as
+    /internal/low-stock-alerts.
+    """
+    if not ALERTS_API_KEY:
+        raise HTTPException(status_code=403, detail="Internal endpoint is disabled")
+    provided_key = request.headers.get("X-API-Key", "")
+    if not hmac.compare_digest(provided_key, ALERTS_API_KEY):
+        raise HTTPException(status_code=403, detail="Invalid API key")
+
+    body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
+    store_id = body.get("store_id") if isinstance(body, dict) else None
+    flagged = query_fragmented_inventory_items(store_id)
+    return {
+        "status": "ok",
+        "flagged_count": len(flagged),
+        "items": [
+            {
+                "store_id": row["store_id"],
+                "item_normalised": row["item_normalised"],
+                "estimated_qty": row.get("estimated_qty"),
+                "qty_unit": row.get("qty_unit"),
+                "status": row.get("status"),
+                "last_updated": row["last_updated"].isoformat() if row.get("last_updated") else None,
+            }
+            for row in flagged
+        ],
+    }
 
 
 @app.get("/health")

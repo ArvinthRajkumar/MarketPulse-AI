@@ -12,6 +12,7 @@ from app.services.formatters import (
     build_confirmation_footer,
     build_confirmation_saved_reply,
     build_confirmation_text,
+    build_extraction_retry_reply,
     build_missing_confirmation_reply,
     build_resolution_reply,
     format_inventory_response,
@@ -54,9 +55,28 @@ CONFIRMABLE_EVENT_TYPES = {
 }
 
 INVENTORY_MUTATING_EVENT_TYPES = {"stockout", "restock", "sale", "low_stock", "price_change"}
+UDHAAR_EVENT_TYPES = {"udhaar_given", "udhaar_collected"}
 
 BUTTON_CONFIRM_ID = "confirm_pending_event"
 BUTTON_EDIT_ID = "edit_pending_event"
+
+
+def _has_required_extracted_data(event_type: str, extracted_data: dict) -> bool:
+    """Return False when extracted_data is too thin for apply_event_projections to
+    actually change state for this event_type — i.e. showing a Confirm button now
+    would lead to a no-op save (event row written, inventory/udhaar untouched).
+
+    traffic_signal/supplier_info aren't projected into any state table at all
+    (see apply_event_projections in database.py) — they're raw-text log entries
+    where raw_content is what matters, so they're always considered valid here.
+    """
+    if event_type in INVENTORY_MUTATING_EVENT_TYPES:
+        items = extracted_data.get("items") or []
+        return any(isinstance(item, dict) and item.get("name") for item in items)
+    if event_type in UDHAAR_EVENT_TYPES:
+        party_name = extracted_data.get("party_name") or extracted_data.get("customer_name")
+        return bool(party_name) and extracted_data.get("total_amount") is not None
+    return True
 
 
 def normalize_event_type(event_type: str | None) -> str:
@@ -300,7 +320,21 @@ def _handle_compound_message(text: str, from_number: str, input_type: str, reply
         _normalize_extracted_items(event.get("extracted_data", {}))
 
     valid_events = [e for e in events if normalize_event_type(e.get("event_type")) in CONFIRMABLE_EVENT_TYPES]
-    if not valid_events:
+
+    # Drop any sub-event whose extracted_data is too thin to change state — same
+    # no-op-save risk as the single-event extract path (_has_required_extracted_data),
+    # just applied per sub-event here instead of all-or-nothing for the message.
+    events_with_data = [
+        e for e in valid_events
+        if _has_required_extracted_data(normalize_event_type(e.get("event_type")), e.get("extracted_data") or {})
+    ]
+    if len(events_with_data) < len(valid_events):
+        logger.warning(
+            "Dropped %d/%d compound sub-event(s) with no usable extracted_data for %s",
+            len(valid_events) - len(events_with_data), len(valid_events), from_number,
+        )
+
+    if not events_with_data:
         return {
             "from_number": from_number,
             "message": text,
@@ -313,7 +347,7 @@ def _handle_compound_message(text: str, from_number: str, input_type: str, reply
 
     # Build combined confirmation text
     from app.services.formatters import build_compound_confirmation_text, build_confirmation_footer, build_confirmation_buttons
-    confirmation_text = build_compound_confirmation_text(events=valid_events, language=reply_language)
+    confirmation_text = build_compound_confirmation_text(events=events_with_data, language=reply_language)
 
     pending_confirmation_store.set(
         from_number,
@@ -323,7 +357,7 @@ def _handle_compound_message(text: str, from_number: str, input_type: str, reply
             "input_language": input_language,
             "reply_language": reply_language,
             "is_compound": True,
-            "events": valid_events,
+            "events": events_with_data,
         },
     )
     return {
@@ -454,16 +488,38 @@ def process_business_message(text: str, from_number: str, input_type: str = "tex
             ],
         )
         parsed = json.loads(response.choices[0].message.content)
-        ai_reply = parsed.get("reply") or build_fallback_reply(cleaned_message, reply_language)
         event_type = normalize_event_type(parsed.get("event_type", event_type))
         extracted_data = parsed.get("extracted_data", {})
+        ai_reply = parsed.get("reply")
     except Exception as exc:
         logger.error("Groq extract error: %s", exc)
-        ai_reply = build_fallback_reply(cleaned_message, reply_language)
         extracted_data = {}
+        ai_reply = None
         # Keep the classified event_type — don't downgrade to unknown just
         # because JSON extraction failed. A restock is still a restock even
         # if we couldn't parse the quantity.
+
+    if event_type in CONFIRMABLE_EVENT_TYPES and not _has_required_extracted_data(event_type, extracted_data):
+        # Extraction gave us nothing usable (timeout, malformed JSON, or a hallucinated
+        # empty payload) for a type that requires items/party+amount to change state.
+        # Showing a Confirm button here would let the owner tap "Saved!" on a write
+        # that silently touches nothing. Re-prompt instead of staging a confirmation,
+        # and never call save_processed_event for this turn.
+        logger.warning(
+            "Extract yielded no usable data for event_type=%s; re-prompting instead of a no-op confirmation",
+            event_type,
+        )
+        return {
+            "from_number": from_number,
+            "message": text,
+            "input_type": input_type,
+            "language": reply_language,
+            "ai_reply": build_extraction_retry_reply(event_type, reply_language),
+            "event_type": event_type,
+            "extracted_data": {},
+        }
+
+    ai_reply = ai_reply or build_fallback_reply(cleaned_message, reply_language)
 
     clarifications_needed = _normalize_extracted_items(extracted_data)
     if clarifications_needed:
