@@ -44,7 +44,10 @@ REORDER_RESTOCK_DAYS = int(os.getenv("REORDER_RESTOCK_DAYS", "30"))
 PENDING_STATE_TTL_HOURS = int(os.getenv("PENDING_STATE_TTL_HOURS", "24"))
 
 _groq_api_key = os.getenv("GROQ_API_KEY")
-groq_client = Groq(api_key=_groq_api_key) if _groq_api_key else None
+# The Groq SDK defaults (60 s timeout, 2 retries) allow minutes per call, far
+# past the API Gateway 29 s limit. Worst case here: 2 calls x 2 attempts x 6 s.
+GROQ_TIMEOUT_SECONDS = float(os.getenv("GROQ_TIMEOUT_SECONDS", "6"))
+groq_client = Groq(api_key=_groq_api_key, timeout=GROQ_TIMEOUT_SECONDS, max_retries=1) if _groq_api_key else None
 
 
 def validate_runtime_config() -> None:

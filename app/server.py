@@ -19,7 +19,7 @@ from app.services.alert_service import (
     send_low_stock_alerts,
     send_working_capital_offer,
 )
-from app.services.audio_utils import AUDIO_FALLBACK, cleanup_audio, download_audio_from_url, download_whatsapp_audio, transcribe_audio_sarvam
+from app.services.audio_utils import AUDIO_FALLBACK, download_audio_from_url, download_whatsapp_audio, transcribe_audio_sarvam
 from app.services.formatters import build_unknown_reply
 from app.services.message_processor import BUTTON_CONFIRM_ID, BUTTON_EDIT_ID, cancel_pending_event, confirm_pending_event, process_business_message
 from app.services.whatsapp_utils import is_safe_url, send_whatsapp_buttons, send_whatsapp_message, verify_webhook_signature
@@ -194,13 +194,8 @@ async def _handle_interactive(message: dict, from_number: str, request_id: str) 
 async def _handle_audio(message: dict, from_number: str, request_id: str) -> dict:
     media_id = (message.get("audio") or {}).get("id")
     logger.info("req=%s Voice note from %s media_id=%s", request_id, from_number, media_id)
-    audio_path = await download_whatsapp_audio(media_id) if media_id else None
-    transcript = None
-    if audio_path:
-        try:
-            transcript = await transcribe_audio_sarvam(audio_path)
-        finally:
-            cleanup_audio(audio_path)
+    audio = await download_whatsapp_audio(media_id) if media_id else None
+    transcript = await transcribe_audio_sarvam(audio) if audio else None
 
     if not transcript:
         lang = _store_language(from_number)
@@ -268,13 +263,10 @@ async def test_message(request: Request):
         if not is_safe_url(audio_url):
             raise HTTPException(status_code=400, detail="Invalid audio URL")
         logger.info("Test audio from %s", from_number)
-        audio_path = await download_audio_from_url(audio_url)
-        if not audio_path:
+        audio = await download_audio_from_url(audio_url)
+        if not audio:
             raise HTTPException(status_code=400, detail="Could not download audio from URL")
-        try:
-            transcript = await transcribe_audio_sarvam(audio_path)
-        finally:
-            cleanup_audio(audio_path)
+        transcript = await transcribe_audio_sarvam(audio)
         if not transcript:
             raise HTTPException(status_code=422, detail="Could not transcribe audio. Send text instead.")
         transcript = sanitize_input(transcript)

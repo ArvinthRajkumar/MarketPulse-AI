@@ -4,7 +4,6 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-import psycopg
 from dotenv import load_dotenv
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
@@ -44,48 +43,65 @@ def _get_pool() -> ConnectionPool:
         _pool = ConnectionPool(
             conninfo=db_url,
             min_size=1,
-            max_size=int(os.getenv("DB_POOL_MAX_SIZE", "10")),
+            max_size=int(os.getenv("DB_POOL_MAX_SIZE", "4")),
+            # Fail inside the API Gateway 29 s budget instead of psycopg_pool's 30 s default.
+            timeout=float(os.getenv("DB_POOL_TIMEOUT_SECONDS", "5")),
             open=True,
-            kwargs={"connect_timeout": 5, "row_factory": dict_row},
+            kwargs={
+                "connect_timeout": 5,
+                "row_factory": dict_row,
+                # Single statements commit on their own, so reads no longer leave
+                # the connection INTRANS (the pool then had to issue a ROLLBACK
+                # and logged a warning on every read). Multi-statement writes use
+                # conn.transaction() explicitly.
+                "autocommit": True,
+                # Supabase's pooler runs in transaction mode: server-side prepared
+                # statements break once psycopg auto-prepares a repeated query
+                # ("prepared statement ... already exists").
+                "prepare_threshold": None,
+            },
         )
     return _pool
 
 
 def get_connection():
-    """Get a database connection — pooled when available, direct fallback.
-    Raises RuntimeError if DATABASE_URL is not set."""
-    db_url = os.getenv("DATABASE_URL")
-    if not db_url:
-        raise RuntimeError("DATABASE_URL is not set")
-    try:
-        return _get_pool().getconn()
-    except RuntimeError:
-        raise
-    except Exception:
-        return psycopg.connect(db_url, connect_timeout=5, row_factory=dict_row)
+    """Borrow a pooled connection. Raises RuntimeError if DATABASE_URL is not set."""
+    return _get_pool().getconn()
 
 
 def _release(conn):
-    """Return connection to pool or close it."""
-    try:
-        if _pool is not None:
-            _pool.putconn(conn)
-            return
-    except Exception:
-        pass
-    conn.close()
+    _get_pool().putconn(conn)
+
+
+_TABLES = (
+    "events", "stores", "inventory_state", "udhaar", "pending_clarifications",
+    "pending_confirmations", "processed_messages", "loan_consent_clicks", "rate_limit_log",
+)
 
 
 def init_db():
-    """Create the event-sourcing tables and preserve the legacy events table."""
+    """Create the event-sourcing tables on a fresh database.
+
+    Runs on every cold start, so when all tables already exist it only checks
+    the event_type constraint. The DDL path takes ACCESS EXCLUSIVE locks
+    (ALTER TABLE ... ADD COLUMN IF NOT EXISTS locks even when the column exists),
+    which made concurrent cold starts queue behind live inventory writes.
+    """
     validate_runtime_config()
     conn = get_connection()
     try:
-        with conn.cursor() as cur:
+        with conn.transaction(), conn.cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*) AS n FROM pg_tables WHERE schemaname = 'public' AND tablename = ANY(%s)",
+                (list(_TABLES),),
+            )
+            schema_ready = cur.fetchone()["n"] == len(_TABLES)
+            _fix_event_type_constraint(cur)
+            if schema_ready:
+                return
+
             # gen_random_uuid() is built into PostgreSQL 13+; pgcrypto is not needed
             # (and CREATE EXTENSION needs privileges the app role may not have).
-            _fix_event_type_constraint(cur)
-
             if _legacy_events_table_present(cur):
                 cur.execute("ALTER TABLE events RENAME TO events_legacy;")
 
@@ -105,8 +121,6 @@ def init_db():
                 cur.execute("SELECT COUNT(*) AS count FROM events")
                 if cur.fetchone()["count"] == 0:
                     _migrate_legacy_events(cur)
-
-        conn.commit()
     finally:
         _release(conn)
 
@@ -147,16 +161,11 @@ def _insert_event(cur, *, store_id: str, input_type: str, raw_content: str, lang
 def save_event(*, store_id: str, raw_content: str, input_type: str = "text", language: str | None = None, event_type: str = "unknown", extracted_data: dict[str, Any] | None = None, process_now: bool = False, **kwargs) -> str:
     conn = get_connection()
     try:
-        with conn.cursor() as cur:
-            event_id = _insert_event(
+        with conn.transaction(), conn.cursor() as cur:
+            return _insert_event(
                 cur, store_id=store_id, input_type=input_type, raw_content=raw_content, language=language,
                 event_type=event_type, extracted_data=extracted_data, process_now=process_now, **kwargs,
             )
-        conn.commit()
-        return event_id
-    except Exception:
-        conn.rollback()
-        raise
     finally:
         _release(conn)
 
@@ -172,10 +181,9 @@ def commit_pending_confirmation(store_id: str, events: list[dict[str, Any]], *, 
     """
     conn = get_connection()
     try:
-        with conn.cursor() as cur:
+        with conn.transaction(), conn.cursor() as cur:
             cur.execute("DELETE FROM pending_confirmations WHERE store_id = %s", (store_id,))
             if cur.rowcount == 0:
-                conn.rollback()
                 return False
             for event in events:
                 _insert_event(
@@ -183,11 +191,7 @@ def commit_pending_confirmation(store_id: str, events: list[dict[str, Any]], *, 
                     event_type=event["event_type"], extracted_data=event.get("extracted_data") or {},
                     process_now=True, confidence=0.8,
                 )
-        conn.commit()
         return True
-    except Exception:
-        conn.rollback()
-        raise
     finally:
         _release(conn)
 
@@ -1126,49 +1130,50 @@ def _create_rate_limit_table(cur):
 
 def check_and_increment_rate_limit(phone_number: str, max_requests: int, window_seconds: int) -> bool:
     """Return True if the request is allowed (under limit), False if rate-limited.
-    Fails open on DB error so a transient outage never blocks all messages."""
+
+    One statement: record this request, prune this phone's expired rows and
+    count the window. The CTE's INSERT is not visible to the outer SELECT
+    (same snapshot), hence the + 1.
+
+    Fails open on DB error: if the database is down the message cannot be
+    processed anyway, and failing closed would answer every owner with a
+    rate-limit message during a transient blip.
+    """
     conn = None
     try:
         conn = get_connection()
         with conn.cursor() as cur:
-            now = datetime.now(timezone.utc)
-            cutoff = now - timedelta(seconds=window_seconds)
-            # Insert current request first
             cur.execute(
-                "INSERT INTO rate_limit_log (phone_number, created_at) VALUES (%s, %s)",
-                (phone_number, now),
+                """
+                WITH cutoff AS (SELECT now() - make_interval(secs => %(window)s) AS at),
+                     ins AS (INSERT INTO rate_limit_log (phone_number) VALUES (%(phone)s)),
+                     del AS (DELETE FROM rate_limit_log WHERE phone_number = %(phone)s AND created_at < (SELECT at FROM cutoff))
+                SELECT COUNT(*) + 1 AS cnt FROM rate_limit_log
+                WHERE phone_number = %(phone)s AND created_at >= (SELECT at FROM cutoff)
+                """,
+                {"phone": phone_number, "window": window_seconds},
             )
-            # Count requests in the window (including the one just inserted)
-            cur.execute(
-                "SELECT COUNT(*) AS cnt FROM rate_limit_log WHERE phone_number = %s AND created_at >= %s",
-                (phone_number, cutoff),
-            )
-            count = cur.fetchone()["cnt"]
-            # Prune old rows for this phone to keep the table lean
-            cur.execute(
-                "DELETE FROM rate_limit_log WHERE phone_number = %s AND created_at < %s",
-                (phone_number, cutoff),
-            )
-        conn.commit()
-        return count <= max_requests
+            return cur.fetchone()["cnt"] <= max_requests
     except Exception as exc:
-        import logging
-        logging.getLogger("marketpulse").error("Rate limit DB error (failing open): %s", exc)
-        return True  # Fail open — better to allow than to block all traffic
+        logger.error("Rate limit DB error (failing open): %s", exc)
+        return True
     finally:
         if conn is not None:
             _release(conn)
 
 
-def query_item_daily_sales(store_id: str, item_id: str, days_back: int = 90) -> list[dict]:
-    """Return list of {ds: date-str, y: float} for Prophet / stats forecasting."""
+def query_daily_sales(store_id: str, item_ids: list[str], days_back: int = 90) -> dict[str, list[dict]]:
+    """Daily sold quantity per item: {item_id: [{ds: date-str, y: float}, ...]}."""
+    if not item_ids:
+        return {}
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days_back)
     conn = get_connection()
     try:
         with conn.cursor() as cur:
-            cutoff = datetime.now(timezone.utc) - timedelta(days=days_back)
             cur.execute(
                 """
                 SELECT
+                    COALESCE(item->>'canonical_id', item->>'item_normalised', item->>'name') AS item_id,
                     ("timestamp" AT TIME ZONE 'Asia/Kolkata')::date AS sale_date,
                     SUM(
                         CASE
@@ -1182,17 +1187,16 @@ def query_item_daily_sales(store_id: str, item_id: str, days_back: int = 90) -> 
                 WHERE store_id = %s
                   AND event_type = 'sale'
                   AND "timestamp" >= %s
-                  AND (
-                        item->>'canonical_id' = %s
-                     OR item->>'item_normalised' = %s
-                     OR item->>'name' = %s
-                  )
-                GROUP BY 1
-                ORDER BY 1
+                  AND COALESCE(item->>'canonical_id', item->>'item_normalised', item->>'name') = ANY(%s)
+                GROUP BY 1, 2
+                ORDER BY 1, 2
                 """,
-                (store_id, cutoff, item_id, item_id, item_id),
+                (store_id, cutoff, list(item_ids)),
             )
-            return [{"ds": str(row["sale_date"]), "y": float(row["total_qty"])} for row in cur.fetchall()]
+            sales: dict[str, list[dict]] = {}
+            for row in cur.fetchall():
+                sales.setdefault(row["item_id"], []).append({"ds": str(row["sale_date"]), "y": float(row["total_qty"])})
+            return sales
     finally:
         _release(conn)
 

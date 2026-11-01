@@ -151,7 +151,7 @@ class GetReorderSuggestionsTests(unittest.TestCase):
              "qty_unit": "kg", "estimated_days_remaining": 30, "avg_daily_consumption": 1.5}
         ]
         with patch("app.services.forecast_service.query_inventory", return_value=inventory), \
-             patch("app.services.forecast_service.query_item_daily_sales", return_value=[]):
+             patch("app.services.forecast_service.query_daily_sales", return_value={}):
             result = get_reorder_suggestions("919999999999")
         self.assertEqual(result, [])
 
@@ -161,7 +161,7 @@ class GetReorderSuggestionsTests(unittest.TestCase):
              "qty_unit": "kg", "estimated_days_remaining": 2, "avg_daily_consumption": 2.0}
         ]
         with patch("app.services.forecast_service.query_inventory", return_value=inventory), \
-             patch("app.services.forecast_service.query_item_daily_sales", return_value=[]):
+             patch("app.services.forecast_service.query_daily_sales", return_value={}):
             result = get_reorder_suggestions("919999999999")
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["item_id"], "rice")
@@ -174,7 +174,7 @@ class GetReorderSuggestionsTests(unittest.TestCase):
              "qty_unit": "kg", "estimated_days_remaining": 0, "avg_daily_consumption": 1.0}
         ]
         with patch("app.services.forecast_service.query_inventory", return_value=inventory), \
-             patch("app.services.forecast_service.query_item_daily_sales", return_value=[]):
+             patch("app.services.forecast_service.query_daily_sales", return_value={}):
             result = get_reorder_suggestions("919999999999")
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["item_id"], "sugar")
@@ -187,7 +187,7 @@ class GetReorderSuggestionsTests(unittest.TestCase):
         # Only 5 data points — below 14 threshold
         sales = [{"ds": f"2026-03-{i:02d}", "y": 3.0} for i in range(1, 6)]
         with patch("app.services.forecast_service.query_inventory", return_value=inventory), \
-             patch("app.services.forecast_service.query_item_daily_sales", return_value=sales):
+             patch("app.services.forecast_service.query_daily_sales", return_value={"oil": sales}):
             result = get_reorder_suggestions("919999999999")
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["method"], "avg_consumption")
@@ -203,7 +203,7 @@ class GetReorderSuggestionsTests(unittest.TestCase):
              "qty_unit": "pkt", "estimated_days_remaining": 1, "avg_daily_consumption": 1.333}
         ]
         with patch("app.services.forecast_service.query_inventory", return_value=inventory), \
-             patch("app.services.forecast_service.query_item_daily_sales", return_value=[]):
+             patch("app.services.forecast_service.query_daily_sales", return_value={}):
             result = get_reorder_suggestions("919999999999")
         # 30 days of need (1.333 * 30 = 39.99) minus the 1.0 already on the shelf
         self.assertEqual(result[0]["reorder_qty"], round(1.333 * 30 - 1.0, 1))

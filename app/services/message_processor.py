@@ -5,7 +5,7 @@ import re
 
 from app.catalog.item_normalizer import get_brand_owner, get_category, get_display_name, normalize_item, resolve_clarification
 from app.core.config import GROQ_MODEL, groq_client, logger
-from app.core.prompts import CLASSIFY_SYSTEM_PROMPT, COMPOUND_EXTRACT_PROMPT, TEST_EXTRACT_PROMPT
+from app.core.prompts import CLASSIFY_SYSTEM_PROMPT, COMPOUND_EXTRACT_PROMPT, EXTRACT_PROMPT
 from app.services.forecast_service import get_reorder_suggestions
 from app.services.formatters import (
     build_compound_confirmation_text,
@@ -84,9 +84,10 @@ def _clean_extracted_data(value) -> dict:
     return data
 
 
-def _call_llm(system_prompt: str, user_text: str, max_tokens: int) -> str:
+def _call_llm(system_prompt: str, user_text: str, max_tokens: int, *, json_mode: bool = False) -> str:
     if groq_client is None:
         raise RuntimeError("Groq client unavailable")
+    extra = {"response_format": {"type": "json_object"}} if json_mode else {}
     response = groq_client.chat.completions.create(
         model=GROQ_MODEL,
         max_tokens=max_tokens,
@@ -94,6 +95,7 @@ def _call_llm(system_prompt: str, user_text: str, max_tokens: int) -> str:
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_text},
         ],
+        **extra,
     )
     return response.choices[0].message.content
 
@@ -286,17 +288,16 @@ def _resolve_pending_clarification(pending: dict, cleaned_message: str, from_num
     return response
 
 
-def _extract_events(event_type: str, cleaned_message: str, reply_language: str, from_number: str) -> list[dict] | None:
+def _extract_events(event_type: str, cleaned_message: str, from_number: str) -> list[dict] | None:
     """Run the extraction LLM call. Returns the usable events, [] when nothing
     usable came back, or None when the call itself failed."""
     try:
         if event_type == "compound":
-            parsed = json.loads(_call_llm(COMPOUND_EXTRACT_PROMPT.format(language=reply_language), cleaned_message, 700))
+            parsed = json.loads(_call_llm(COMPOUND_EXTRACT_PROMPT, cleaned_message, 600, json_mode=True))
             raw_events = parsed.get("events") if isinstance(parsed, dict) else None
         else:
-            parsed = json.loads(_call_llm(TEST_EXTRACT_PROMPT.format(event_type=event_type, language=reply_language), cleaned_message, 512))
-            # The classified type is authoritative: the extract prompt is told
-            # not to change it, so a different value from the model is ignored.
+            parsed = json.loads(_call_llm(EXTRACT_PROMPT.format(event_type=event_type), cleaned_message, 400, json_mode=True))
+            # The classified type is authoritative; any event_type the model adds is ignored.
             raw_events = [{"event_type": event_type, "extracted_data": parsed.get("extracted_data") if isinstance(parsed, dict) else None}]
     except Exception as exc:
         logger.error("Groq extract error (event_type=%s): %s", event_type, exc)
@@ -363,7 +364,7 @@ def process_business_message(text: str, from_number: str, input_type: str = "tex
     if event_type == "unknown":
         return _reply(from_number, text, input_type, reply_language, build_unknown_reply(reply_language), "unknown")
 
-    events = _extract_events(event_type, cleaned_message, reply_language, from_number)
+    events = _extract_events(event_type, cleaned_message, from_number)
     if not events:
         # Extraction failed or gave nothing usable (timeout, malformed JSON, or an
         # empty payload). A Confirm button now would save a no-op, so re-prompt.

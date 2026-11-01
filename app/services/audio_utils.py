@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import os
-import tempfile
-
 import httpx
 
 from app.core.config import MAX_AUDIO_BYTES, SARVAM_API_KEY, SARVAM_MODEL, WHATSAPP_API_VERSION, WHATSAPP_TOKEN, logger
@@ -26,6 +23,10 @@ _ALLOWED_AUDIO_MAGIC: tuple[bytes, ...] = (
     b"RIFF",          # WAV/WAVE
 )
 
+# Sarvam gets what is left of the 29 s API Gateway budget after download and
+# before the two Groq calls.
+SARVAM_TIMEOUT_SECONDS = 12
+
 
 def _is_valid_audio_content(content: bytes) -> bool:
     """Return True if the content starts with a recognised audio magic-byte sequence."""
@@ -35,100 +36,70 @@ def _is_valid_audio_content(content: bytes) -> bool:
     return any(header.startswith(magic) for magic in _ALLOWED_AUDIO_MAGIC)
 
 
-async def download_whatsapp_audio(media_id: str) -> str | None:
+async def _download_capped(client: httpx.AsyncClient, url: str, headers: dict | None = None) -> bytes | None:
+    """Stream the body and stop once it exceeds MAX_AUDIO_BYTES instead of
+    buffering an arbitrarily large response first."""
+    chunks, size = [], 0
+    async with client.stream("GET", url, headers=headers) as resp:
+        resp.raise_for_status()
+        async for chunk in resp.aiter_bytes():
+            size += len(chunk)
+            if size > MAX_AUDIO_BYTES:
+                logger.error("Audio too large (>%d bytes)", MAX_AUDIO_BYTES)
+                return None
+            chunks.append(chunk)
+    content = b"".join(chunks)
+    if not _is_valid_audio_content(content):
+        logger.error("Audio rejected: unrecognised format")
+        return None
+    return content
+
+
+async def download_whatsapp_audio(media_id: str) -> bytes | None:
+    headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}"}
     try:
-        async with httpx.AsyncClient() as client:
-            meta_resp = await client.get(
-                f"https://graph.facebook.com/{WHATSAPP_API_VERSION}/{media_id}",
-                headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
-            )
+        async with httpx.AsyncClient(timeout=8) as client:
+            meta_resp = await client.get(f"https://graph.facebook.com/{WHATSAPP_API_VERSION}/{media_id}", headers=headers)
             meta_resp.raise_for_status()
             download_url = meta_resp.json().get("url")
             if not download_url:
                 logger.error("No URL in media response for %s", media_id)
                 return None
-
-            audio_resp = await client.get(
-                download_url,
-                headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
-            )
-            audio_resp.raise_for_status()
-            content = audio_resp.content
-
-            if len(content) > MAX_AUDIO_BYTES:
-                logger.error("WhatsApp audio too large (%d bytes, max %d)", len(content), MAX_AUDIO_BYTES)
-                return None
-
-            if not _is_valid_audio_content(content):
-                logger.error("WhatsApp audio rejected — unrecognised format for media_id=%s", media_id)
-                return None
-
-            tmp = tempfile.NamedTemporaryFile(suffix=".ogg", prefix=f"mp_{media_id}_", delete=False)
-            tmp.write(content)
-            tmp.close()
-            logger.info("Downloaded audio %s -> %s (%d bytes)", media_id, tmp.name, len(content))
-            return tmp.name
+            return await _download_capped(client, download_url, headers)
     except Exception as exc:
         logger.error("Audio download failed for media_id=%s: %s", media_id, exc)
         return None
 
 
-async def download_audio_from_url(audio_url: str) -> str | None:
+async def download_audio_from_url(audio_url: str) -> bytes | None:
     try:
-        async with httpx.AsyncClient() as client:
-            resp = await client.get(audio_url, timeout=30)
-            resp.raise_for_status()
-            content = resp.content
-
-            if len(content) > MAX_AUDIO_BYTES:
-                logger.error("Test audio too large (%d bytes, max %d)", len(content), MAX_AUDIO_BYTES)
-                return None
-
-            if not _is_valid_audio_content(content):
-                logger.error("Test audio rejected — unrecognised format")
-                return None
-
-            tmp = tempfile.NamedTemporaryFile(suffix=".ogg", prefix="mp_test_", delete=False)
-            tmp.write(content)
-            tmp.close()
-            logger.info("Downloaded test audio -> %s (%d bytes)", tmp.name, len(content))
-            return tmp.name
+        async with httpx.AsyncClient(timeout=10) as client:
+            return await _download_capped(client, audio_url)
     except Exception as exc:
         logger.error("Test audio download failed: %s", exc)
         return None
 
 
-async def transcribe_audio_sarvam(audio_path: str) -> str | None:
+async def transcribe_audio_sarvam(audio: bytes) -> str | None:
+    """Send the audio bytes straight to Sarvam (no temp file round trip)."""
     if not SARVAM_API_KEY:
         logger.error("SARVAM_API_KEY not set - cannot transcribe audio")
         return None
 
     try:
-        async with httpx.AsyncClient() as client:
-            with open(audio_path, "rb") as file_handle:
-                resp = await client.post(
-                    "https://api.sarvam.ai/speech-to-text",
-                    headers={"api-subscription-key": SARVAM_API_KEY},
-                    files={"file": (os.path.basename(audio_path), file_handle, "audio/ogg")},
-                    data={"language_code": "unknown", "model": SARVAM_MODEL},
-                    timeout=25,  # API Gateway hard limit is 29 s; leave margin for other processing
-                )
-            if resp.is_error:
-                logger.error("Sarvam STT API error %s", resp.status_code)
-                return None
-
-            transcript = resp.json().get("transcript", "").strip()
-            logger.info("Sarvam transcript received (%d chars)", len(transcript))
-            return transcript or None
+        async with httpx.AsyncClient(timeout=SARVAM_TIMEOUT_SECONDS) as client:
+            resp = await client.post(
+                "https://api.sarvam.ai/speech-to-text",
+                headers={"api-subscription-key": SARVAM_API_KEY},
+                files={"file": ("voice.ogg", audio, "audio/ogg")},
+                data={"language_code": "unknown", "model": SARVAM_MODEL},
+            )
+        if resp.is_error:
+            logger.error("Sarvam STT API error %s", resp.status_code)
+            return None
+        transcript = (resp.json().get("transcript") or "").strip()
+        logger.info("Sarvam transcript received (%d chars)", len(transcript))
+        return transcript or None
     except Exception as exc:
         logger.error("Sarvam transcription failed: %s", exc)
         return None
-
-
-
-def cleanup_audio(path: str | None):
-    if path:
-        try:
-            os.unlink(path)
-        except OSError:
-            pass

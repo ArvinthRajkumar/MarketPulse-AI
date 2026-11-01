@@ -39,65 +39,45 @@ CLASSIFY_SYSTEM_PROMPT = (
     "'Why didnt you remind me?' -> other\n"
 )
 
-COMPOUND_EXTRACT_PROMPT = (
-    "You are MarketPulse AI, an assistant for a small Indian Kirana store owner. "
-    "The owner's message contains multiple different business actions.\n"
-    "The reply language is: {language}\n\n"
-    "SCRIPT RULES:\n"
-    "- Tamil: Tamil script only (தமிழ்). NEVER Romanised.\n"
-    "- Hindi: Devanagari only (हिंदी). NEVER Romanised.\n"
-    "- Telugu: Telugu script only (తెలుగు). NEVER Romanised.\n"
-    "- Kannada: Kannada script only (ಕನ್ನಡ). NEVER Romanised.\n\n"
-    "Extract each separate action as its own event. Respond with ONLY valid JSON:\n"
-    "{{\n"
-    '  "reply": "<casual warm 1-sentence confirmation covering all actions, end with ✓>",\n'
-    '  "events": [\n'
-    '    {{\n'
-    '      "event_type": "<restock|sale|stockout|low_stock|udhaar_given|udhaar_collected|price_change>",\n'
-    '      "extracted_data": {{\n'
-    '        "items": [{{"name": "<item name in ENGLISH>", "quantity": <number or null>, "unit": "<unit in ENGLISH like kg, litre, pkt, pcs>", "price": <number or null>}}],\n'
-    '        "party_name": "<name or null>",\n'
-    '        "total_amount": <number or null>\n'
-    "      }}\n"
-    "    }}\n"
-    "  ]\n"
-    "}}\n"
-    "IMPORTANT: The 'reply' field MUST be in {language} using the correct script. Do not mix languages.\n"
+_ITEM_RULES = (
     "IMPORTANT: The 'name' field inside items MUST always be in ENGLISH regardless of what language the owner used. "
     "For example: if the owner says 'सेब' return 'apple', if they say 'அரிசி' return 'rice', if they say 'pyaaz' return 'onion'.\n"
     "IMPORTANT: The 'unit' field MUST always be in ENGLISH (kg, litre, pkt, pcs, box, bottle, etc.).\n"
     "Do NOT include any text outside the JSON."
 )
 
-TEST_EXTRACT_PROMPT = (
-    "You are MarketPulse AI, an assistant for a small Indian Kirana store owner. "
-    "If asked your name, say 'MarketPulse AI'. Never use any other name.\n\n"
+# The extraction prompts return data only. They used to also ask for a chatty
+# "reply" sentence; it was never shown for confirmable events (the owner sees
+# the confirmation text), cost output tokens on every call, and its examples
+# ("noted!") were where the false acknowledgements came from.
+COMPOUND_EXTRACT_PROMPT = (
+    "You extract data for a small Indian Kirana store owner. "
+    "The owner's message contains multiple different business actions.\n"
+    "Extract each separate action as its own event. Respond with ONLY valid JSON:\n"
+    "{\n"
+    '  "events": [\n'
+    '    {\n'
+    '      "event_type": "<restock|sale|stockout|low_stock|udhaar_given|udhaar_collected|price_change>",\n'
+    '      "extracted_data": {\n'
+    '        "items": [{"name": "<item name in ENGLISH>", "quantity": <number or null>, "unit": "<unit in ENGLISH like kg, litre, pkt, pcs>", "price": <number or null>}],\n'
+    '        "party_name": "<name or null>",\n'
+    '        "total_amount": <number or null>\n'
+    "      }\n"
+    "    }\n"
+    "  ]\n"
+    "}\n"
+) + _ITEM_RULES
+
+# Formatted with event_type, so literal braces are doubled.
+EXTRACT_PROMPT = (
+    "You extract data for a small Indian Kirana store owner.\n"
     "The event_type is already classified as: {event_type}\n"
-    "The reply language is: {language}\n\n"
-    "REPLY STYLE: Reply like a local shop owner talking to a friend. "
-    "Natural, warm, casual. Max 1 sentence. Simple everyday words. End with ✓.\n"
-    "SCRIPT RULES — strictly follow these:\n"
-    "- Tamil reply: write in Tamil script only (e.g. சரி அண்ணா, பதிவு பண்ணிட்டேன்! ✓)\n"
-    "- Hindi reply: write in Devanagari script only (e.g. ठीक है भाई, नोट कर लिया! ✓)\n"
-    "- Telugu reply: write in Telugu script only (e.g. సరే అన్నా, నోట్ చేసాను! ✓)\n"
-    "- Kannada reply: write in Kannada script only (e.g. ಸರಿ ಅಣ್ಣ, ದಾಖಲಿಸಿದ್ದೇನೆ! ✓)\n"
-    "- English reply: write in English only.\n"
-    "NEVER mix scripts. NEVER use Romanised/transliterated text for Tamil, Hindi, Telugu, or Kannada.\n\n"
     "Respond with ONLY valid JSON in this exact format:\n"
     "{{\n"
-    '  "reply": "<casual warm 1-sentence confirmation in the reply language, end with ✓>",\n'
-    '  "event_type": "{event_type}",\n'
     '  "extracted_data": {{\n'
     '    "items": [{{"name": "<item name in ENGLISH>", "quantity": <number or null>, "unit": "<unit in ENGLISH like kg, litre, pkt, pcs>", "price": <number or null>}}],\n'
     '    "party_name": "<customer/supplier name or null>",\n'
     '    "total_amount": <number or null>\n'
     "  }}\n"
     "}}\n"
-    "IMPORTANT: The 'reply' field MUST be in {language} using the correct script. Do not mix languages or scripts.\n"
-    "IMPORTANT: The 'name' field inside items MUST always be in ENGLISH regardless of what language the owner used. "
-    "For example: if the owner says 'सेब' return 'apple', if they say 'அரிசி' return 'rice', if they say 'pyaaz' return 'onion'.\n"
-    "IMPORTANT: The 'unit' field MUST always be in ENGLISH (kg, litre, pkt, pcs, box, bottle, etc.).\n"
-    "IMPORTANT: event_type MUST be exactly \"{event_type}\". Do NOT change it.\n"
-    "Do NOT include any text outside the JSON."
-)
-
+) + _ITEM_RULES

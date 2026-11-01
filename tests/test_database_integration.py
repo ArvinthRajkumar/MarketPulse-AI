@@ -175,6 +175,24 @@ class DatabaseIntegrationTests(unittest.TestCase):
         self.assertFalse(db.reserve_processed_message("recent"))
         self.assertTrue(db.reserve_processed_message("old"))
 
+    def test_daily_sales_for_several_items_in_one_query(self):
+        for item, qty in (("rice", 2), ("rice", 3), ("sugar", 1)):
+            db.save_event(store_id=STORE, raw_content="s", event_type="sale", process_now=True,
+                          extracted_data={"items": [{"canonical_id": item, "quantity": qty}]})
+        sales = db.query_daily_sales(STORE, ["rice", "sugar", "oil"])
+        self.assertEqual([p["y"] for p in sales["rice"]], [5.0])
+        self.assertEqual([p["y"] for p in sales["sugar"]], [1.0])
+        self.assertNotIn("oil", sales)
+
+    def test_reads_return_connections_idle(self):
+        from psycopg.pq import TransactionStatus
+        db.query_inventory(STORE)
+        conn = db.get_connection()
+        try:
+            self.assertEqual(conn.info.transaction_status, TransactionStatus.IDLE)
+        finally:
+            db._release(conn)
+
     def test_last_language_and_ping(self):
         db.save_event(store_id=STORE, raw_content="r", event_type="restock", language="hindi",
                       extracted_data={"items": [{"canonical_id": "rice", "quantity": 1}]}, process_now=True)

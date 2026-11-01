@@ -29,10 +29,13 @@ WORKING_CAPITAL_NOT_NOW_ID = "working_capital:not_now"
 
 async def send_low_stock_alerts(store_id: str | None = None) -> dict[str, object]:
     sent_alerts: list[dict[str, object]] = []
+    languages: dict[str, str] = {}
     for candidate in query_low_stock_alert_candidates(store_id):
         candidate_store_id = candidate["store_id"]
         item_id = candidate["item_normalised"]
-        language = query_store_last_language(candidate_store_id) or "english"
+        if candidate_store_id not in languages:  # one lookup per store, not per item
+            languages[candidate_store_id] = query_store_last_language(candidate_store_id) or "english"
+        language = languages[candidate_store_id]
         item_name = get_display_name(item_id, language)
         text = build_low_stock_alert_text(
             item_name=item_name,

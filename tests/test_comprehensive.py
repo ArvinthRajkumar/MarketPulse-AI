@@ -777,30 +777,27 @@ class AudioPipelineTests(unittest.TestCase):
              patch("app.server.verify_webhook_signature", return_value=True), \
              patch("app.server.processed_store.reserve", return_value=True), \
              patch("app.server.processed_store.mark_processed") as mock_mark, \
-             patch("app.server.download_whatsapp_audio", new=AsyncMock(return_value="/tmp/fake.ogg")), \
-             patch("app.server.transcribe_audio_sarvam", new=AsyncMock(return_value=None)), \
-             patch("app.server.cleanup_audio") as mock_cleanup, \
+             patch("app.server.download_whatsapp_audio", new=AsyncMock(return_value=b"OggS-fake")), \
+             patch("app.server.transcribe_audio_sarvam", new=AsyncMock(return_value=None)) as mock_stt, \
              patch("app.server.send_whatsapp_message", new=AsyncMock()) as mock_send:
             resp = client.post("/webhook", json=payload)
         self.assertEqual(resp.status_code, 200)
-        mock_cleanup.assert_called_once_with("/tmp/fake.ogg")
+        mock_stt.assert_awaited_once_with(b"OggS-fake")
         mock_send.assert_awaited_once()
         mock_mark.assert_called_once_with("wamid-audio2")
 
-    def test_audio_cleanup_called_even_on_transcription_exception(self):
-        """cleanup_audio must run even if transcription raises."""
+    def test_transcription_exception_still_replies_and_returns_200(self):
+        """A crash inside STT must still reply to the owner and return 200."""
         payload = self._audio_payload(message_id="wamid-audio3")
         with test_client_context() as client, \
              patch("app.server.verify_webhook_signature", return_value=True), \
              patch("app.server.processed_store.reserve", return_value=True), \
              patch("app.server.processed_store.mark_processed"), \
-             patch("app.server.download_whatsapp_audio", new=AsyncMock(return_value="/tmp/fake.ogg")), \
+             patch("app.server.download_whatsapp_audio", new=AsyncMock(return_value=b"OggS-fake")), \
              patch("app.server.transcribe_audio_sarvam", new=AsyncMock(side_effect=Exception("STT crash"))), \
-             patch("app.server.cleanup_audio") as mock_cleanup, \
-             patch("app.server.send_whatsapp_message", new=AsyncMock()):
+             patch("app.server.send_whatsapp_message", new=AsyncMock()) as mock_send:
             resp = client.post("/webhook", json=payload)
-        # cleanup must still run
-        mock_cleanup.assert_called_once_with("/tmp/fake.ogg")
+        mock_send.assert_awaited_once()
         self.assertEqual(resp.status_code, 200)
 
 
