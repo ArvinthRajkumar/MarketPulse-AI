@@ -19,9 +19,23 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      # Disposable Postgres for tests/test_database_integration.py.
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: marketpulse_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       GROQ_API_KEY: test-key
       DATABASE_URL: ""
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/marketpulse_test
       VERIFY_TOKEN: test-verify-token
       TEST_API_KEY: test-api-key
       ALERTS_API_KEY: test-alerts-key

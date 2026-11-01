@@ -205,8 +205,8 @@ class GetReorderSuggestionsTests(unittest.TestCase):
         with patch("app.services.forecast_service.query_inventory", return_value=inventory), \
              patch("app.services.forecast_service.query_item_daily_sales", return_value=[]):
             result = get_reorder_suggestions("919999999999")
-        # 1.333 * 30 = 39.99 → 40.0
-        self.assertEqual(result[0]["reorder_qty"], round(1.333 * 30, 1))
+        # 30 days of need (1.333 * 30 = 39.99) minus the 1.0 already on the shelf
+        self.assertEqual(result[0]["reorder_qty"], round(1.333 * 30 - 1.0, 1))
 
 
 # ---------------------------------------------------------------------------

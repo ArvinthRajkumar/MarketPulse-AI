@@ -14,7 +14,7 @@ class NormalizeItemGarbledInputTests(unittest.TestCase):
         merges with the real item."""
         result = normalize_item("xqzwbjklp")
 
-        # Never a plain string (which _normalize_extracted_items would treat as
+        # Never a plain string (which _normalize_items would treat as
         # a ready-to-use canonical_id) — must be a clarification dict instead.
         self.assertIsInstance(result, dict)
         self.assertTrue(result.get("needs_clarification"))
@@ -41,17 +41,17 @@ class NormalizeItemGarbledInputTests(unittest.TestCase):
         for reply in ("1", "2", "yes", "ok", "xqzwbjklp"):
             self.assertIsNone(resolve_clarification(reply, result["options"]))
 
-    def test_garbled_name_through_normalize_extracted_items_sets_no_canonical_id(self):
+    def test_garbled_name_through_normalize_items_sets_no_canonical_id(self):
         """Integration check through the actual consumer in message_processor:
         an item with a garbled name must come back with canonical_id=None and
-        be surfaced in clarifications_needed, never silently normalized."""
-        from app.services.message_processor import _normalize_extracted_items
+        carry a clarification, never silently normalized."""
+        from app.services.message_processor import _normalize_items
 
         extracted_data = {"items": [{"name": "xqzwbjklp", "quantity": 5, "unit": "kg"}]}
-        clarifications_needed = _normalize_extracted_items(extracted_data)
+        _normalize_items([{"event_type": "restock", "extracted_data": extracted_data}])
 
-        self.assertEqual(len(clarifications_needed), 1)
         item = extracted_data["items"][0]
+        self.assertTrue(item["clarification"]["needs_clarification"])
         self.assertIsNone(item["canonical_id"])
         self.assertTrue(item["needs_clarification"])
 

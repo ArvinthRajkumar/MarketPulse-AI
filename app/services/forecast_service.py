@@ -33,8 +33,11 @@ def get_reorder_suggestions(store_id: str) -> list[dict]:
         if not needs_reorder:
             continue
 
-        reorder_qty, method = _compute_reorder_qty(store_id, item_id, avg_consumption)
-        if not reorder_qty or reorder_qty <= 0:
+        expected_need, method = _compute_reorder_qty(store_id, item_id, avg_consumption)
+        # Order what the next REORDER_RESTOCK_DAYS need minus what is already on
+        # the shelf; previously current stock was ignored and over-ordered.
+        reorder_qty = (expected_need or 0) - estimated_qty
+        if reorder_qty <= 0:
             continue
 
         suggestions.append(

@@ -286,11 +286,11 @@ def build_extraction_retry_reply(event_type: str, language: str) -> str:
 
 def build_compound_confirmation_text(*, events: list[dict], language: str) -> str:
     headers = {
-        "tamil": "இந்த இரண்டு பதிவுகளையும் சேமிக்க உறுதி செய்யுங்க:",
-        "hindi": "इन दोनों एंट्री को सेव करने से पहले पुष्टि करें:",
-        "telugu": "ఈ రెండు నమోదులను సేవ్ చేయడానికి నిర్ధారించండి:",
-        "kannada": "ಈ ಎರಡೂ ನಮೂದುಗಳನ್ನು ಉಳಿಸಲು ದೃಢೀಕರಿಸಿ:",
-        "english": "Please confirm both entries before I save them:",
+        "tamil": "இந்த பதிவுகளை சேமிக்க முன்னாடி உறுதி செய்யுங்க:",
+        "hindi": "इन एंट्री को सेव करने से पहले पुष्टि करें:",
+        "telugu": "ఈ నమోదులను సేవ్ చేయడానికి ముందు నిర్ధారించండి:",
+        "kannada": "ಈ ನಮೂದುಗಳನ್ನು ಸೇವ್ ಮಾಡುವ ಮುಂಚೆ ದೃಢೀಕರಿಸಿ:",
+        "english": "Please confirm these entries before I save them:",
     }
     lines = [headers.get(language, headers["english"])]
     for i, event in enumerate(events, 1):

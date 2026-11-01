@@ -307,17 +307,24 @@ class PendingEventEdgeCaseTests(unittest.TestCase):
         self.assertIn("மீண்டும்", result["ai_reply"])  # Tamil edit reply
         self.assertNotIn("u1", pending_confirmation_store.data)
 
-    def test_cancel_without_pending_returns_missing_reply(self):
+    @patch("app.services.message_processor.query_store_last_language", return_value="english")
+    def test_cancel_without_pending_returns_missing_reply(self, _lang):
         result = cancel_pending_event("u_no_pending")
         self.assertEqual(result["language"], "english")
         self.assertIn("pending", result["ai_reply"].lower())
 
-    def test_confirm_without_pending_returns_missing_reply(self):
+    @patch("app.services.message_processor.query_store_last_language", return_value="english")
+    def test_confirm_without_pending_returns_missing_reply(self, _lang):
         result = confirm_pending_event("u_no_pending")
         self.assertEqual(result["language"], "english")
         self.assertIn("pending", result["ai_reply"].lower())
 
-    @patch("app.services.message_processor.save_event")
+    @patch("app.services.message_processor.query_store_last_language", return_value=None)
+    def test_missing_reply_defaults_to_tamil_for_unknown_store(self, _lang):
+        result = confirm_pending_event("u_new_store")
+        self.assertEqual(result["language"], "tamil")
+
+    @patch("app.storage.state_store.save_event")
     def test_confirm_compound_saves_all_events(self, mock_save):
         pending_confirmation_store.data["u2"] = {
             "raw_content": "rice came and sugar sold",
@@ -336,7 +343,7 @@ class PendingEventEdgeCaseTests(unittest.TestCase):
         self.assertTrue(result["trigger_low_stock_scan"])
         self.assertTrue(result["trigger_working_capital_offer"])  # restock in compound
 
-    @patch("app.services.message_processor.save_event")
+    @patch("app.storage.state_store.save_event")
     def test_confirm_compound_sale_only_triggers_low_stock_not_working_capital(self, mock_save):
         pending_confirmation_store.data["u3"] = {
             "raw_content": "sugar sold and biscuit sold",

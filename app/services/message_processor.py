@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import re
 
 from app.catalog.item_normalizer import get_brand_owner, get_category, get_display_name, normalize_item, resolve_clarification
 from app.core.config import GROQ_MODEL, groq_client, logger
 from app.core.prompts import CLASSIFY_SYSTEM_PROMPT, COMPOUND_EXTRACT_PROMPT, TEST_EXTRACT_PROMPT
 from app.services.forecast_service import get_reorder_suggestions
 from app.services.formatters import (
+    build_compound_confirmation_text,
     build_confirmation_buttons,
     build_confirmation_edit_reply,
     build_confirmation_footer,
@@ -23,63 +25,25 @@ from app.services.formatters import (
     get_clarification_question,
 )
 from app.services.message_understanding import understand_message
-from app.storage.database import query_inventory, query_udhaar, save_event
+from app.storage.database import query_inventory, query_store_last_language, query_udhaar
 from app.storage.state_store import pending_confirmation_store, pending_store
 from app.utils.greetings import greeting_language
 from app.utils.input_utils import is_prompt_injection
 
-EVENT_TYPES = {
-    "stockout",
-    "restock",
-    "sale",
-    "udhaar_given",
-    "udhaar_collected",
-    "low_stock",
-    "price_change",
-    "traffic_signal",
-    "supplier_info",
-    "stock_query",
-    "udhaar_query",
-    "reorder_suggest",
-    "compound",
-    "unknown",
-}
-
-CONFIRMABLE_EVENT_TYPES = {
-    "stockout",
-    "restock",
-    "sale",
-    "udhaar_given",
-    "udhaar_collected",
-    "low_stock",
-    "price_change",
-    "traffic_signal",
-    "supplier_info",
-}
-
+QUERY_EVENT_TYPES = {"stock_query", "udhaar_query", "reorder_suggest"}
 INVENTORY_MUTATING_EVENT_TYPES = {"stockout", "restock", "sale", "low_stock", "price_change"}
 UDHAAR_EVENT_TYPES = {"udhaar_given", "udhaar_collected"}
+CONFIRMABLE_EVENT_TYPES = INVENTORY_MUTATING_EVENT_TYPES | UDHAAR_EVENT_TYPES | {"traffic_signal", "supplier_info"}
+EVENT_TYPES = CONFIRMABLE_EVENT_TYPES | QUERY_EVENT_TYPES | {"compound", "unknown"}
 
 BUTTON_CONFIRM_ID = "confirm_pending_event"
 BUTTON_EDIT_ID = "edit_pending_event"
 
-
-def _has_required_extracted_data(event_type: str, extracted_data: dict) -> bool:
-    """Return False when extracted_data is too thin for apply_event_projections to
-    actually change state for this event_type — i.e. showing a Confirm button now
-    would lead to a no-op save (event row written, inventory/udhaar untouched).
-
-    traffic_signal/supplier_info aren't projected into any state table at all
-    (see apply_event_projections in database.py) — they're raw-text log entries
-    where raw_content is what matters, so they're always considered valid here.
-    """
-    if event_type in INVENTORY_MUTATING_EVENT_TYPES:
-        items = extracted_data.get("items") or []
-        return any(isinstance(item, dict) and item.get("name") for item in items)
-    if event_type in UDHAAR_EVENT_TYPES:
-        party_name = extracted_data.get("party_name") or extracted_data.get("customer_name")
-        return bool(party_name) and extracted_data.get("total_amount") is not None
-    return True
+# Typed equivalents of the Confirm/Edit buttons (the button titles in every
+# language). Used when the interactive message could not be delivered and the
+# owner got the plain-text fallback instead.
+_TYPED_CONFIRM = {"confirm", "உறுதி", "पक्का", "నిర్ధారించు", "ಖಚಿತ"}
+_TYPED_EDIT = {"edit", "திருத்து", "बदलें", "సవరించు", "ತಿದ್ದು"}
 
 
 def normalize_event_type(event_type: str | None) -> str:
@@ -87,18 +51,64 @@ def normalize_event_type(event_type: str | None) -> str:
     return normalized if normalized in EVENT_TYPES else "unknown"
 
 
-def save_processed_event(*, from_number: str, text: str, input_language: str, event_type: str, extracted_data: dict, input_type: str = "text"):
-    save_event(
-        store_id=from_number,
-        input_type=input_type,
-        raw_content=text,
-        language=input_language,
-        event_type=event_type,
-        confidence=0.8,
-        needs_clarification=False,
-        extracted_data=extracted_data,
-        process_now=True,
+def _parse_classification(content: str | None) -> str:
+    """First known event_type word in the model output. Tolerates "Sale.",
+    "event_type: restock" and similar; "other" and anything else is unknown."""
+    for word in re.findall(r"[a-z_]+", (content or "").lower()):
+        if word in EVENT_TYPES:
+            return word
+    return "unknown"
+
+
+def _has_required_extracted_data(event_type: str, extracted_data: dict) -> bool:
+    """Return False when extracted_data is too thin for apply_event_projections to
+    change state for this event_type: a Confirm button would lead to a no-op save
+    (event row written, inventory/udhaar untouched).
+
+    traffic_signal/supplier_info are not projected into any state table; they are
+    raw-text log entries where raw_content is what matters, so always valid here.
+    """
+    if event_type in INVENTORY_MUTATING_EVENT_TYPES:
+        return any(item.get("name") for item in extracted_data.get("items", []))
+    if event_type in UDHAAR_EVENT_TYPES:
+        party_name = extracted_data.get("party_name") or extracted_data.get("customer_name")
+        return bool(party_name) and extracted_data.get("total_amount") is not None
+    return True
+
+
+def _clean_extracted_data(value) -> dict:
+    """LLM output is untrusted: force a dict whose items are a list of named dicts."""
+    data = value if isinstance(value, dict) else {}
+    items = data.get("items")
+    data["items"] = [item for item in items if isinstance(item, dict) and item.get("name")] if isinstance(items, list) else []
+    return data
+
+
+def _call_llm(system_prompt: str, user_text: str, max_tokens: int) -> str:
+    if groq_client is None:
+        raise RuntimeError("Groq client unavailable")
+    response = groq_client.chat.completions.create(
+        model=GROQ_MODEL,
+        max_tokens=max_tokens,
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_text},
+        ],
     )
+    return response.choices[0].message.content
+
+
+def _reply(from_number: str, text: str, input_type: str, language: str, ai_reply: str, event_type: str, **extra) -> dict:
+    return {
+        "from_number": from_number,
+        "message": text,
+        "input_type": input_type,
+        "language": language,
+        "ai_reply": ai_reply,
+        "event_type": event_type,
+        "extracted_data": {},
+        **extra,
+    }
 
 
 def handle_query(event_type: str, from_number: str, text: str, language: str, input_type: str = "text") -> dict:
@@ -108,134 +118,126 @@ def handle_query(event_type: str, from_number: str, text: str, language: str, in
         reply = format_reorder_suggestions(get_reorder_suggestions(from_number), language)
     else:
         reply = format_udhaar_response(query_udhaar(from_number), language)
-    return {
-        "from_number": from_number,
-        "message": text,
+    return _reply(from_number, text, input_type, language, reply, event_type)
+
+
+def _normalize_items(events: list[dict]) -> None:
+    """Resolve every item name to a canonical id, or mark it as needing clarification."""
+    for event in events:
+        for item in event["extracted_data"]["items"]:
+            result = normalize_item(item.get("name", ""))
+            if isinstance(result, dict):
+                item["canonical_id"] = None
+                item["needs_clarification"] = True
+                item["clarification"] = result
+            else:
+                _set_canonical(item, result or item.get("name", ""))
+
+
+def _set_canonical(item: dict, canonical_id: str) -> None:
+    item.pop("needs_clarification", None)
+    item.pop("clarification", None)
+    item["canonical_id"] = canonical_id
+    item["category"] = get_category(canonical_id)
+    item["brand_owner"] = get_brand_owner(canonical_id)
+
+
+def _stage(*, from_number: str, text: str, input_type: str, reply_language: str, input_language: str, events: list[dict]) -> dict:
+    """Ask about the next unresolved item, or stage all events for confirmation.
+
+    Every item of every event must resolve before the Confirm button appears.
+    Previously only the first clarification was asked; other unresolved items
+    (and all of them in compound messages) were saved with canonical_id=None,
+    which the projection silently skipped, so "Saved" was shown for stock that
+    was never recorded.
+    """
+    for event in events:
+        for item in event["extracted_data"]["items"]:
+            if item.get("needs_clarification"):
+                clarification = item["clarification"]
+                question = get_clarification_question(clarification, reply_language)
+                pending_store.set(from_number, {
+                    "original_text": clarification["original_text"],
+                    "options": clarification["options"],
+                    "language": reply_language,
+                    "input_language": input_language,
+                    "context": {"events": events, "raw_content": text, "input_type": input_type},
+                })
+                return _reply(
+                    from_number, text, input_type, reply_language, question, event["event_type"],
+                    extracted_data=event["extracted_data"],
+                    needs_clarification=True,
+                    clarification_question=question,
+                    clarification_options=clarification["options"],
+                )
+
+    pending_confirmation_store.set(from_number, {
+        "raw_content": text,
         "input_type": input_type,
-        "language": language,
-        "ai_reply": reply,
-        "event_type": event_type,
-        "extracted_data": {},
-    }
-
-
-def build_clarification_response(*, from_number: str, text: str, reply_language: str, input_language: str, event_type: str, extracted_data: dict, clarifications_needed: list[dict], input_type: str):
-    clarification = clarifications_needed[0]
-    question = get_clarification_question(clarification, reply_language)
-    pending_store.set(
-        from_number,
-        {
-            "original_text": clarification["original_text"],
-            "options": clarification["options"],
-            "language": reply_language,
-            "input_language": input_language,
-            "context": {
-                "event_type": event_type,
-                "extracted_data": extracted_data,
-                "raw_content": text,
-                "input_type": input_type,
-            },
-        },
+        "input_language": input_language,
+        "reply_language": reply_language,
+        "events": events,
+    })
+    if len(events) == 1:
+        event_type, extracted_data = events[0]["event_type"], events[0]["extracted_data"]
+        confirmation_text = build_confirmation_text(event_type=event_type, extracted_data=extracted_data, language=reply_language)
+    else:
+        event_type, extracted_data = "compound", {}
+        confirmation_text = build_compound_confirmation_text(events=events, language=reply_language)
+    return _reply(
+        from_number, text, input_type, reply_language, confirmation_text, event_type,
+        extracted_data=extracted_data,
+        needs_confirmation=True,
+        confirmation_text=confirmation_text,
+        confirmation_footer=build_confirmation_footer(reply_language),
+        confirmation_buttons=build_confirmation_buttons(reply_language),
     )
-    return {
-        "from_number": from_number,
-        "message": text,
-        "language": reply_language,
-        "ai_reply": question,
-        "event_type": event_type,
-        "extracted_data": extracted_data,
-        "needs_clarification": True,
-        "clarification_question": question,
-        "clarification_options": clarification["options"],
-    }
 
 
-def build_confirmation_response(*, from_number: str, text: str, input_type: str, reply_language: str, input_language: str, event_type: str, extracted_data: dict):
-    confirmation_text = build_confirmation_text(event_type=event_type, extracted_data=extracted_data, language=reply_language)
-    pending_confirmation_store.set(
-        from_number,
-        {
-            "raw_content": text,
-            "input_type": input_type,
-            "input_language": input_language,
-            "reply_language": reply_language,
-            "event_type": event_type,
-            "extracted_data": extracted_data,
-        },
-    )
-    return {
-        "from_number": from_number,
-        "message": text,
-        "input_type": input_type,
-        "language": reply_language,
-        "event_type": event_type,
-        "extracted_data": extracted_data,
-        "needs_confirmation": True,
-        "ai_reply": confirmation_text,
-        "confirmation_text": confirmation_text,
-        "confirmation_footer": build_confirmation_footer(reply_language),
-        "confirmation_buttons": build_confirmation_buttons(reply_language),
-    }
+def _pending_events(payload: dict) -> list[dict]:
+    """Events from a pending payload. Rows written before the single-shape
+    change stored one event as top-level event_type/extracted_data."""
+    if payload.get("events") is not None:
+        return payload["events"]
+    return [{"event_type": payload.get("event_type"), "extracted_data": payload.get("extracted_data") or {}}]
+
+
+def _store_language(from_number: str) -> str:
+    return query_store_last_language(from_number) or "tamil"
 
 
 def confirm_pending_event(from_number: str) -> dict:
     pending = pending_confirmation_store.get(from_number)
     if not pending:
-        return {"language": "english", "ai_reply": build_missing_confirmation_reply("english")}
+        language = _store_language(from_number)
+        return {"language": language, "ai_reply": build_missing_confirmation_reply(language)}
 
     language = pending.get("reply_language", "english")
+    events = [
+        {"event_type": normalize_event_type(event.get("event_type")), "extracted_data": event.get("extracted_data") or {}}
+        for event in _pending_events(pending)
+    ]
+    # One transaction: delete the pending row and write every event. A second
+    # tap (or a Meta retry with a new message id) finds no row and saves nothing.
+    committed = pending_confirmation_store.commit(
+        from_number,
+        events,
+        raw_content=pending.get("raw_content", ""),
+        language=pending.get("input_language", "english"),
+        input_type=pending.get("input_type", "text"),
+    )
+    if not committed:
+        return {"language": language, "ai_reply": build_missing_confirmation_reply(language)}
 
-    if pending.get("is_compound"):
-        events = pending.get("events") or []
-        try:
-            for event in events:
-                save_processed_event(
-                    from_number=from_number,
-                    text=pending.get("raw_content", ""),
-                    input_language=pending.get("input_language", "english"),
-                    event_type=normalize_event_type(event.get("event_type")),
-                    extracted_data=event.get("extracted_data", {}),
-                    input_type=pending.get("input_type", "text"),
-                )
-        except Exception as exc:
-            logger.error("Database save error (compound): %s", exc)
-            raise
-        pending_confirmation_store.delete(from_number)
-        saved_types = {normalize_event_type(e.get("event_type")) for e in events}
-        return {
-            "language": language,
-            "ai_reply": build_confirmation_saved_reply(language),
-            "event_type": "compound",
-            "extracted_data": {},
-            "trigger_low_stock_scan": bool(saved_types & INVENTORY_MUTATING_EVENT_TYPES),
-            "trigger_low_stock_scan_store_id": from_number,
-            "trigger_working_capital_offer": "restock" in saved_types,
-            "trigger_working_capital_offer_store_id": from_number,
-        }
-
-    event_type = normalize_event_type(pending.get("event_type"))
-    try:
-        save_processed_event(
-            from_number=from_number,
-            text=pending.get("raw_content", ""),
-            input_language=pending.get("input_language", "english"),
-            event_type=event_type,
-            extracted_data=pending.get("extracted_data", {}),
-            input_type=pending.get("input_type", "text"),
-        )
-    except Exception as exc:
-        logger.error("Database save error: %s", exc)
-        raise
-
-    pending_confirmation_store.delete(from_number)
+    saved_types = {event["event_type"] for event in events}
     return {
         "language": language,
         "ai_reply": build_confirmation_saved_reply(language),
-        "event_type": event_type,
-        "extracted_data": pending.get("extracted_data", {}),
-        "trigger_low_stock_scan": event_type in INVENTORY_MUTATING_EVENT_TYPES,
+        "event_type": events[0]["event_type"] if len(events) == 1 else "compound",
+        "extracted_data": events[0]["extracted_data"] if len(events) == 1 else {},
+        "trigger_low_stock_scan": bool(saved_types & INVENTORY_MUTATING_EVENT_TYPES),
         "trigger_low_stock_scan_store_id": from_number,
-        "trigger_working_capital_offer": event_type == "restock",
+        "trigger_working_capital_offer": "restock" in saved_types,
         "trigger_working_capital_offer_store_id": from_number,
     }
 
@@ -243,116 +245,75 @@ def confirm_pending_event(from_number: str) -> dict:
 def cancel_pending_event(from_number: str) -> dict:
     pending = pending_confirmation_store.get(from_number)
     if not pending:
-        return {"language": "english", "ai_reply": build_missing_confirmation_reply("english")}
+        language = _store_language(from_number)
+        return {"language": language, "ai_reply": build_missing_confirmation_reply(language)}
     pending_confirmation_store.delete(from_number)
     language = pending.get("reply_language", "english")
     return {"language": language, "ai_reply": build_confirmation_edit_reply(language)}
 
 
-def _normalize_extracted_items(extracted_data: dict) -> list[dict]:
-    clarifications_needed = []
-    for item in extracted_data.get("items", []):
-        raw_name = item.get("name", "")
-        result = normalize_item(raw_name)
-        if isinstance(result, dict) and result.get("needs_clarification"):
-            item["canonical_id"] = None
-            item["needs_clarification"] = True
-            item["clarification"] = result
-            clarifications_needed.append(result)
-        else:
-            canonical_id = result if isinstance(result, str) else raw_name
-            item["canonical_id"] = canonical_id
-            item["category"] = get_category(canonical_id)
-            item["brand_owner"] = get_brand_owner(canonical_id)
-    return clarifications_needed
-
-
-def _handle_compound_message(text: str, from_number: str, input_type: str, reply_language: str, input_language: str) -> dict:
-    """Extract and confirm multiple events from a single compound message."""
-    try:
-        if groq_client is None:
-            raise RuntimeError("Groq client unavailable")
-        response = groq_client.chat.completions.create(
-            model=GROQ_MODEL,
-            max_tokens=700,
-            messages=[
-                {"role": "system", "content": COMPOUND_EXTRACT_PROMPT.format(language=reply_language)},
-                {"role": "user", "content": text},
-            ],
-        )
-        parsed = json.loads(response.choices[0].message.content)
-    except Exception as exc:
-        logger.error("Groq compound extract error: %s", exc)
-        return {
-            "from_number": from_number,
-            "message": text,
-            "input_type": input_type,
-            "language": reply_language,
-            "ai_reply": build_extraction_retry_reply("restock", reply_language),
-            "event_type": "unknown",
-            "extracted_data": {},
-        }
-
-    events = parsed.get("events") or []
-
-    # Normalize items in all events
+def _resolve_pending_clarification(pending: dict, cleaned_message: str, from_number: str, fallback_language: str, fallback_input_language: str) -> dict | None:
+    resolved_id = resolve_clarification(cleaned_message, pending.get("options") or [])
+    if not resolved_id:
+        return None
+    pending_store.delete(from_number)
+    context = pending.get("context", {})
+    events = context.get("events") or [{"event_type": context.get("event_type"), "extracted_data": context.get("extracted_data") or {}}]
+    events = [{"event_type": normalize_event_type(e.get("event_type")), "extracted_data": _clean_extracted_data(e.get("extracted_data"))} for e in events]
+    original_text = pending.get("original_text", "")
     for event in events:
-        _normalize_extracted_items(event.get("extracted_data", {}))
-
-    valid_events = [e for e in events if normalize_event_type(e.get("event_type")) in CONFIRMABLE_EVENT_TYPES]
-
-    # Drop any sub-event whose extracted_data is too thin to change state — same
-    # no-op-save risk as the single-event extract path (_has_required_extracted_data),
-    # just applied per sub-event here instead of all-or-nothing for the message.
-    events_with_data = [
-        e for e in valid_events
-        if _has_required_extracted_data(normalize_event_type(e.get("event_type")), e.get("extracted_data") or {})
-    ]
-    if len(events_with_data) < len(valid_events):
-        logger.warning(
-            "Dropped %d/%d compound sub-event(s) with no usable extracted_data for %s",
-            len(valid_events) - len(events_with_data), len(valid_events), from_number,
-        )
-
-    if not events_with_data:
-        return {
-            "from_number": from_number,
-            "message": text,
-            "input_type": input_type,
-            "language": reply_language,
-            "ai_reply": build_extraction_retry_reply("restock", reply_language),
-            "event_type": "unknown",
-            "extracted_data": {},
-        }
-
-    # Build combined confirmation text
-    from app.services.formatters import build_compound_confirmation_text, build_confirmation_footer, build_confirmation_buttons
-    confirmation_text = build_compound_confirmation_text(events=events_with_data, language=reply_language)
-
-    pending_confirmation_store.set(
-        from_number,
-        {
-            "raw_content": text,
-            "input_type": input_type,
-            "input_language": input_language,
-            "reply_language": reply_language,
-            "is_compound": True,
-            "events": events_with_data,
-        },
+        for item in event["extracted_data"]["items"]:
+            if item.get("needs_clarification") and (item.get("name") or "").strip() == original_text:
+                _set_canonical(item, resolved_id)
+    reply_lang = pending.get("language", fallback_language)
+    response = _stage(
+        from_number=from_number,
+        text=context.get("raw_content", cleaned_message),
+        input_type=context.get("input_type", "text"),
+        reply_language=reply_lang,
+        input_language=pending.get("input_language", fallback_input_language),
+        events=events,
     )
-    return {
-        "from_number": from_number,
-        "message": text,
-        "input_type": input_type,
-        "language": reply_language,
-        "event_type": "compound",
-        "extracted_data": {},
-        "ai_reply": confirmation_text,
-        "needs_confirmation": True,
-        "confirmation_text": confirmation_text,
-        "confirmation_footer": build_confirmation_footer(reply_language),
-        "confirmation_buttons": build_confirmation_buttons(reply_language),
-    }
+    if response.get("needs_confirmation"):
+        response["ai_reply"] = build_resolution_reply(resolved_id, reply_lang)
+    response.update({
+        "clarification_resolved": True,
+        "resolved_item": resolved_id,
+        "display_name": get_display_name(resolved_id, reply_lang),
+        "category": get_category(resolved_id),
+        "brand_owner": get_brand_owner(resolved_id),
+    })
+    return response
+
+
+def _extract_events(event_type: str, cleaned_message: str, reply_language: str, from_number: str) -> list[dict] | None:
+    """Run the extraction LLM call. Returns the usable events, [] when nothing
+    usable came back, or None when the call itself failed."""
+    try:
+        if event_type == "compound":
+            parsed = json.loads(_call_llm(COMPOUND_EXTRACT_PROMPT.format(language=reply_language), cleaned_message, 700))
+            raw_events = parsed.get("events") if isinstance(parsed, dict) else None
+        else:
+            parsed = json.loads(_call_llm(TEST_EXTRACT_PROMPT.format(event_type=event_type, language=reply_language), cleaned_message, 512))
+            # The classified type is authoritative: the extract prompt is told
+            # not to change it, so a different value from the model is ignored.
+            raw_events = [{"event_type": event_type, "extracted_data": parsed.get("extracted_data") if isinstance(parsed, dict) else None}]
+    except Exception as exc:
+        logger.error("Groq extract error (event_type=%s): %s", event_type, exc)
+        return None
+
+    events = []
+    for raw in raw_events if isinstance(raw_events, list) else []:
+        if not isinstance(raw, dict):
+            continue
+        sub_type = normalize_event_type(raw.get("event_type"))
+        data = _clean_extracted_data(raw.get("extracted_data"))
+        if sub_type in CONFIRMABLE_EVENT_TYPES and _has_required_extracted_data(sub_type, data):
+            events.append({"event_type": sub_type, "extracted_data": data})
+    dropped = len(raw_events or []) - len(events) if isinstance(raw_events, list) else 0
+    if dropped:
+        logger.warning("Dropped %d extracted event(s) with no usable data for %s", dropped, from_number)
+    return events
 
 
 def process_business_message(text: str, from_number: str, input_type: str = "text") -> dict:
@@ -362,167 +323,61 @@ def process_business_message(text: str, from_number: str, input_type: str = "tex
     cleaned_message = understanding.cleaned_message
 
     if is_prompt_injection(cleaned_message):
-        return {
-            "from_number": from_number,
-            "message": text,
-            "input_type": input_type,
-            "language": reply_language,
-            "ai_reply": build_unknown_reply(reply_language),
-            "event_type": "unknown",
-            "extracted_data": {},
-        }
+        return _reply(from_number, text, input_type, reply_language, build_unknown_reply(reply_language), "unknown")
 
     pending = pending_store.get(from_number)
     if pending:
-        resolved_id = resolve_clarification(cleaned_message, pending["options"])
-        if resolved_id:
-            reply_lang = pending.get("language", reply_language)
-            display_name = get_display_name(resolved_id, reply_lang)
-            pending_store.delete(from_number)
-            updated_extracted = {**pending.get("context", {}).get("extracted_data", {})}
-            for item in updated_extracted.get("items", []):
-                if item.get("name") == pending.get("original_text"):
-                    item["canonical_id"] = resolved_id
-                    item["category"] = get_category(resolved_id)
-                    item["brand_owner"] = get_brand_owner(resolved_id)
-            updated_extracted["clarification_original_text"] = pending["original_text"]
-            updated_extracted["clarification_response"] = cleaned_message
-            updated_extracted["resolved_item"] = resolved_id
-            response = build_confirmation_response(
-                from_number=from_number,
-                text=pending.get("context", {}).get("raw_content", text),
-                input_type=pending.get("context", {}).get("input_type", "text"),
-                reply_language=reply_lang,
-                input_language=pending.get("input_language", input_language),
-                event_type=normalize_event_type(pending.get("context", {}).get("event_type")),
-                extracted_data=updated_extracted,
-            )
-            response.update({
-                "clarification_resolved": True,
-                "resolved_item": resolved_id,
-                "display_name": display_name,
-                "ai_reply": build_resolution_reply(resolved_id, reply_lang),
-                "category": get_category(resolved_id),
-                "brand_owner": get_brand_owner(resolved_id),
-            })
+        response = _resolve_pending_clarification(pending, cleaned_message, from_number, reply_language, input_language)
+        if response:
             return response
         pending_store.delete(from_number)
 
-    pending_confirmation = pending_confirmation_store.get(from_number)
-    if pending_confirmation:
-        pending_confirmation_store.delete(from_number)
+    typed = cleaned_message.strip(" .!").lower()
+    if typed in _TYPED_CONFIRM:
+        return confirm_pending_event(from_number)
+    if typed in _TYPED_EDIT:
+        return cancel_pending_event(from_number)
+
+    # Any other message abandons a pending confirmation. DELETE is a no-op when
+    # there is none, so no read is needed first.
+    pending_confirmation_store.delete(from_number)
 
     # Greetings and help requests never reach the LLM. Without this, "Hello"
     # fell through to unknown and the LLM wrote "Okay, noted!", implying a save.
     greeting_lang = greeting_language(cleaned_message)
     if greeting_lang:
         language = understanding.reply_language_override or greeting_lang
-        return {
-            "from_number": from_number,
-            "message": text,
-            "input_type": input_type,
-            "language": language,
-            "ai_reply": build_greeting_reply(language),
-            "event_type": "greeting",
-            "extracted_data": {},
-        }
+        return _reply(from_number, text, input_type, language, build_greeting_reply(language), "greeting")
 
     try:
-        if groq_client is None:
-            raise RuntimeError("Groq client unavailable")
-        classify_resp = groq_client.chat.completions.create(
-            model=GROQ_MODEL,
-            max_tokens=20,
-            messages=[
-                {"role": "system", "content": CLASSIFY_SYSTEM_PROMPT},
-                {"role": "user", "content": cleaned_message},
-            ],
-        )
-        event_type = normalize_event_type(classify_resp.choices[0].message.content.strip().lower())
+        event_type = _parse_classification(_call_llm(CLASSIFY_SYSTEM_PROMPT, cleaned_message, 20))
     except Exception as exc:
         logger.error("Groq classify error: %s", exc)
         event_type = "unknown"
 
-    if event_type in {"stock_query", "udhaar_query", "reorder_suggest"}:
+    if event_type in QUERY_EVENT_TYPES:
         return handle_query(event_type, from_number, text, reply_language, input_type)
-
-    if event_type == "compound":
-        return _handle_compound_message(text, from_number, input_type, reply_language, input_language)
 
     # Unknown/out-of-scope: a fixed "did not understand" reply with examples. No
     # LLM-written text here, so nothing can acknowledge a save that never happened.
     if event_type == "unknown":
-        return {
-            "from_number": from_number,
-            "message": text,
-            "input_type": input_type,
-            "language": reply_language,
-            "ai_reply": build_unknown_reply(reply_language),
-            "event_type": "unknown",
-            "extracted_data": {},
-        }
+        return _reply(from_number, text, input_type, reply_language, build_unknown_reply(reply_language), "unknown")
 
-    try:
-        if groq_client is None:
-            raise RuntimeError("Groq client unavailable")
-        response = groq_client.chat.completions.create(
-            model=GROQ_MODEL,
-            max_tokens=512,
-            messages=[
-                {"role": "system", "content": TEST_EXTRACT_PROMPT.format(event_type=event_type, language=reply_language)},
-                {"role": "user", "content": cleaned_message},
-            ],
-        )
-        parsed = json.loads(response.choices[0].message.content)
-        event_type = normalize_event_type(parsed.get("event_type", event_type))
-        extracted_data = parsed.get("extracted_data", {})
-    except Exception as exc:
-        logger.error("Groq extract error: %s", exc)
-        extracted_data = {}
-        # Keep the classified event_type — don't downgrade to unknown just
-        # because JSON extraction failed. A restock is still a restock even
-        # if we couldn't parse the quantity.
+    events = _extract_events(event_type, cleaned_message, reply_language, from_number)
+    if not events:
+        # Extraction failed or gave nothing usable (timeout, malformed JSON, or an
+        # empty payload). A Confirm button now would save a no-op, so re-prompt.
+        logger.warning("Extract yielded no usable data for event_type=%s; re-prompting", event_type)
+        if event_type == "compound":
+            return _reply(from_number, text, input_type, reply_language, build_extraction_retry_reply("restock", reply_language), "unknown")
+        return _reply(from_number, text, input_type, reply_language, build_extraction_retry_reply(event_type, reply_language), event_type)
 
-    if event_type in CONFIRMABLE_EVENT_TYPES and not _has_required_extracted_data(event_type, extracted_data):
-        # Extraction gave us nothing usable (timeout, malformed JSON, or a hallucinated
-        # empty payload) for a type that requires items/party+amount to change state.
-        # Showing a Confirm button here would let the owner tap "Saved!" on a write
-        # that silently touches nothing. Re-prompt instead of staging a confirmation,
-        # and never call save_processed_event for this turn.
-        logger.warning(
-            "Extract yielded no usable data for event_type=%s; re-prompting instead of a no-op confirmation",
-            event_type,
-        )
-        return {
-            "from_number": from_number,
-            "message": text,
-            "input_type": input_type,
-            "language": reply_language,
-            "ai_reply": build_extraction_retry_reply(event_type, reply_language),
-            "event_type": event_type,
-            "extracted_data": {},
-        }
-
-    clarifications_needed = _normalize_extracted_items(extracted_data)
-    if clarifications_needed:
-        return build_clarification_response(
-            from_number=from_number,
-            text=text,
-            reply_language=reply_language,
-            input_language=input_language,
-            event_type=event_type,
-            extracted_data=extracted_data,
-            clarifications_needed=clarifications_needed,
-            input_type=input_type,
-        )
-
-    # Every remaining event_type is confirmable: stage it and wait for the owner's tap.
-    return build_confirmation_response(
+    _normalize_items(events)
+    return _stage(
         from_number=from_number,
         text=text,
         input_type=input_type,
         reply_language=reply_language,
         input_language=input_language,
-        event_type=event_type,
-        extracted_data=extracted_data,
+        events=events,
     )

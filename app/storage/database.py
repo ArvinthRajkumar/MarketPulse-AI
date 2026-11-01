@@ -10,7 +10,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from app.catalog.item_normalizer import get_brand_owner, get_category
-from app.core.config import LOW_STOCK_ALERT_COOLDOWN_HOURS, LOW_STOCK_ALERT_DAYS, LOW_STOCK_THRESHOLD_QTY, PENDING_STATE_TTL_HOURS, logger, validate_runtime_config
+from app.core.config import LOW_STOCK_ALERT_COOLDOWN_HOURS, LOW_STOCK_ALERT_DAYS, LOW_STOCK_THRESHOLD_QTY, PENDING_STATE_TTL_HOURS, STALE_MESSAGE_MAX_AGE_SECONDS, logger, validate_runtime_config
 
 load_dotenv()
 
@@ -82,8 +82,8 @@ def init_db():
     conn = get_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto;")
-
+            # gen_random_uuid() is built into PostgreSQL 13+; pgcrypto is not needed
+            # (and CREATE EXTENSION needs privileges the app role may not have).
             _fix_event_type_constraint(cur)
 
             if _legacy_events_table_present(cur):
@@ -111,78 +111,83 @@ def init_db():
         _release(conn)
 
 
-def save_event(
-    *,
-    store_id: str,
-    input_type: str = "text",
-    raw_content: str,
-    original_file: str | None = None,
-    language: str | None = None,
-    event_type: str = "unknown",
-    confidence: float | None = None,
-    needs_clarification: bool = False,
-    extracted_data: dict[str, Any] | None = None,
-    processed: bool = False,
-    processing_error: str | None = None,
-    process_now: bool = False,
-) -> str:
+def _insert_event(cur, *, store_id: str, input_type: str, raw_content: str, language: str | None, event_type: str, extracted_data: dict[str, Any] | None, process_now: bool, original_file: str | None = None, confidence: float | None = None, needs_clarification: bool = False, processing_error: str | None = None) -> str:
+    """Insert one event and, when process_now, apply its projections in the same
+    transaction (event first, then derived state)."""
     normalized_event_type = event_type if event_type in EVENT_TYPES else "unknown"
+    apply_now = process_now and not processing_error
+    cur.execute(
+        """
+        INSERT INTO events (
+            store_id, input_type, raw_content, original_file, language, event_type,
+            confidence, needs_clarification, extracted_data, processed, processing_error
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
+        RETURNING id, timestamp
+        """,
+        (
+            store_id, input_type, raw_content, original_file, language, normalized_event_type,
+            confidence, needs_clarification, _json_dumps(extracted_data), apply_now, processing_error,
+        ),
+    )
+    row = cur.fetchone()
+    event_id = str(row["id"])
+    if apply_now:
+        apply_event_projections(
+            cur=cur,
+            event_id=event_id,
+            store_id=store_id,
+            event_type=normalized_event_type,
+            extracted_data=extracted_data or {},
+            event_timestamp=row["timestamp"],
+        )
+    return event_id
 
+
+def save_event(*, store_id: str, raw_content: str, input_type: str = "text", language: str | None = None, event_type: str = "unknown", extracted_data: dict[str, Any] | None = None, process_now: bool = False, **kwargs) -> str:
     conn = get_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO events (
-                    store_id,
-                    input_type,
-                    raw_content,
-                    original_file,
-                    language,
-                    event_type,
-                    confidence,
-                    needs_clarification,
-                    extracted_data,
-                    processed,
-                    processing_error
-                )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
-                RETURNING id, timestamp
-                """,
-                (
-                    store_id,
-                    input_type,
-                    raw_content,
-                    original_file,
-                    language,
-                    normalized_event_type,
-                    confidence,
-                    needs_clarification,
-                    _json_dumps(extracted_data),
-                    processed,
-                    processing_error,
-                ),
+            event_id = _insert_event(
+                cur, store_id=store_id, input_type=input_type, raw_content=raw_content, language=language,
+                event_type=event_type, extracted_data=extracted_data, process_now=process_now, **kwargs,
             )
-            row = cur.fetchone()
-            event_id = str(row["id"])
-            event_timestamp = row["timestamp"]
-
-            if process_now and not processing_error:
-                apply_event_projections(
-                    cur=cur,
-                    event_id=event_id,
-                    store_id=store_id,
-                    event_type=normalized_event_type,
-                    extracted_data=extracted_data or {},
-                    event_timestamp=event_timestamp,
-                )
-                cur.execute(
-                    "UPDATE events SET processed = TRUE, processing_error = NULL WHERE id = %s",
-                    (event_id,),
-                )
-
         conn.commit()
         return event_id
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        _release(conn)
+
+
+def commit_pending_confirmation(store_id: str, events: list[dict[str, Any]], *, raw_content: str, language: str | None, input_type: str) -> bool:
+    """Atomically consume the store's pending confirmation and save its events.
+
+    Returns False (and writes nothing) when there is no pending row, e.g. the
+    owner tapped Confirm twice. The DELETE row lock serialises concurrent taps:
+    the second waits for the first to commit, then deletes nothing. Any failure
+    rolls everything back, so the pending row survives and the owner can retry
+    instead of ending up with half of a compound message saved.
+    """
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM pending_confirmations WHERE store_id = %s", (store_id,))
+            if cur.rowcount == 0:
+                conn.rollback()
+                return False
+            for event in events:
+                _insert_event(
+                    cur, store_id=store_id, input_type=input_type, raw_content=raw_content, language=language,
+                    event_type=event["event_type"], extracted_data=event.get("extracted_data") or {},
+                    process_now=True, confidence=0.8,
+                )
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         _release(conn)
 
@@ -289,15 +294,19 @@ def cleanup_stale_pending_states() -> int:
     """Delete stale pending states and expired processed-message records.
 
     - pending_clarifications / pending_confirmations older than PENDING_STATE_TTL_HOURS
-    - processed_messages that were successfully processed more than 5 minutes ago
-      (WhatsApp retry window is well under 5 minutes)
+    - processed_messages processed more than 2x STALE_MESSAGE_MAX_AGE_SECONDS ago.
+      Older redeliveries are dropped by the stale-timestamp filter before dedup,
+      so ids only need to live as long as that window. (This used to be a fixed
+      5 minutes, shorter than the 10 minute stale window, so a redelivery
+      between minute 5 and 10 was processed twice.)
     - processed_messages that were reserved but never completed (crashed Lambda),
       stuck for more than 5 minutes — release them so retries can proceed
 
     Returns total row count deleted.
     """
     cutoff = datetime.now(timezone.utc) - timedelta(hours=PENDING_STATE_TTL_HOURS)
-    msg_ttl_cutoff = datetime.now(timezone.utc) - timedelta(minutes=5)
+    processed_cutoff = datetime.now(timezone.utc) - timedelta(seconds=2 * STALE_MESSAGE_MAX_AGE_SECONDS)
+    reservation_cutoff = datetime.now(timezone.utc) - timedelta(minutes=5)
     total = 0
     conn = get_connection()
     try:
@@ -305,16 +314,15 @@ def cleanup_stale_pending_states() -> int:
             for table in ("pending_clarifications", "pending_confirmations"):
                 cur.execute(f"DELETE FROM {table} WHERE updated_at < %s", (cutoff,))
                 total += cur.rowcount
-            # Expire successfully-processed message IDs older than 5 minutes.
             cur.execute(
                 "DELETE FROM processed_messages WHERE processed = TRUE AND processed_at < %s",
-                (msg_ttl_cutoff,),
+                (processed_cutoff,),
             )
             total += cur.rowcount
             # Release stale reservations (Lambda crashed before marking processed).
             cur.execute(
                 "DELETE FROM processed_messages WHERE processed = FALSE AND reserved_at < %s",
-                (msg_ttl_cutoff,),
+                (reservation_cutoff,),
             )
             total += cur.rowcount
         conn.commit()
@@ -712,7 +720,12 @@ def _upsert_inventory_state(*, cur, store_id: str, event_id: str, event_type: st
         status = _status_from_qty(estimated_qty, low_stock_threshold)
         estimated_days_remaining = _estimate_days_remaining(estimated_qty, avg_daily_consumption)
     elif event_type == "restock":
-        estimated_qty = quantity if quantity is not None else estimated_qty
+        # A restock reports what ARRIVED, so add it to known stock. Overwriting
+        # turned "5 kg left, 20 kg came" into 20 kg. With an unknown previous
+        # level or a different unit the arrival is the best estimate we have.
+        if quantity is not None:
+            same_unit = not unit or not current or not current.get("qty_unit") or unit == current.get("qty_unit")
+            estimated_qty = previous_qty + quantity if previous_qty is not None and same_unit else quantity
         status = _status_from_qty(estimated_qty, low_stock_threshold)
         last_restock_date = event_timestamp
         last_restock_qty = estimated_qty
@@ -801,6 +814,17 @@ def _upsert_udhaar_state(*, cur, store_id: str, event_id: str, event_type: str, 
         return
     transaction_type = "given" if event_type == "udhaar_given" else "collected"
     delta = amount if transaction_type == "given" else -amount
+    # "Ravi" and "ravi" are the same customer. Reuse the stored spelling so the
+    # UNIQUE(store_id, customer_name) upsert hits the existing ledger row
+    # instead of opening a second one with a negative balance.
+    customer_name = " ".join(customer_name.split())
+    cur.execute(
+        "SELECT customer_name FROM udhaar WHERE store_id = %s AND lower(customer_name) = lower(%s) LIMIT 1",
+        (store_id, customer_name),
+    )
+    existing = cur.fetchone()
+    if existing:
+        customer_name = existing["customer_name"]
 
     cur.execute(
         """

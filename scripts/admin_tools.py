@@ -4,7 +4,7 @@ Requires ADMIN_MODE=true and ADMIN_PHONE env vars. Every command that takes
 --phone only works for the admin number; attempts with any other number are
 rejected.
 
-Usage: python admin_tools.py <command> [--phone +91XXXXXXXXXX]
+Usage: python -m scripts.admin_tools <command> [--phone +91XXXXXXXXXX]
 """
 from __future__ import annotations
 
@@ -61,9 +61,11 @@ def cmd_clear(phone: str, *, skip_confirm: bool = False) -> None:
     conn = get_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute("DELETE FROM events WHERE store_id = %s", (phone,))
+            # inventory_state/udhaar.last_event_id reference events(id), so the
+            # projections must go first or the events DELETE fails on the FK.
             cur.execute("DELETE FROM inventory_state WHERE store_id = %s", (phone,))
             cur.execute("DELETE FROM udhaar WHERE store_id = %s", (phone,))
+            cur.execute("DELETE FROM events WHERE store_id = %s", (phone,))
         conn.commit()
     finally:
         _release(conn)
@@ -313,12 +315,12 @@ Commands:
   reset-all   Delete ALL data for ALL users (requires CONFIRM)
 
 Usage:
-  python admin_tools.py clear --phone +91XXXXXXXXXX
-  python admin_tools.py show --phone +91XXXXXXXXXX
-  python admin_tools.py seed --phone +91XXXXXXXXXX
-  python admin_tools.py users
-  python admin_tools.py fragments [--phone +91XXXXXXXXXX]
-  python admin_tools.py reset-all
+  python -m scripts.admin_tools clear --phone +91XXXXXXXXXX
+  python -m scripts.admin_tools show --phone +91XXXXXXXXXX
+  python -m scripts.admin_tools seed --phone +91XXXXXXXXXX
+  python -m scripts.admin_tools users
+  python -m scripts.admin_tools fragments [--phone +91XXXXXXXXXX]
+  python -m scripts.admin_tools reset-all
 
 Requires ADMIN_MODE=true and ADMIN_PHONE in .env.
 Commands with --phone only work for ADMIN_PHONE; other numbers are rejected.

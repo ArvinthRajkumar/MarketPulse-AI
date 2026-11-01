@@ -48,7 +48,7 @@ class MessageProcessorTests(unittest.TestCase):
 
     @patch("app.services.message_processor.groq_client")
     @patch("app.services.message_processor.understand_message")
-    @patch("app.services.message_processor.save_event")
+    @patch("app.storage.state_store.save_event")
     def test_confirmable_event_is_staged_not_saved_immediately(self, mock_save_event, mock_understand, mock_groq):
         mock_understand.return_value = MessageUnderstanding("english", "tamil", "rice came today")
         mock_groq.chat.completions.create.side_effect = [
@@ -64,7 +64,7 @@ class MessageProcessorTests(unittest.TestCase):
         mock_save_event.assert_not_called()
         self.assertEqual(pending_confirmation_store.data["user-3"]["input_language"], "english")
 
-    @patch("app.services.message_processor.save_event")
+    @patch("app.storage.state_store.save_event")
     @patch("app.services.message_processor.groq_client")
     @patch("app.services.message_processor.understand_message")
     def test_extract_failure_reprompts_instead_of_blank_confirmation(self, mock_understand, mock_groq, mock_save_event):
@@ -86,7 +86,7 @@ class MessageProcessorTests(unittest.TestCase):
         mock_save_event.assert_not_called()
         self.assertNotIn("user-6", pending_confirmation_store.data)
 
-    @patch("app.services.message_processor.save_event")
+    @patch("app.storage.state_store.save_event")
     @patch("app.services.message_processor.groq_client")
     @patch("app.services.message_processor.understand_message")
     def test_extract_empty_items_reprompts_for_sale_type(self, mock_understand, mock_groq, mock_save_event):
@@ -127,7 +127,7 @@ class MessageProcessorTests(unittest.TestCase):
         self.assertEqual(len(staged_events), 1)
         self.assertEqual(staged_events[0]["event_type"], "restock")
 
-    @patch("app.services.message_processor.save_event")
+    @patch("app.storage.state_store.save_event")
     @patch("app.services.message_processor.groq_client")
     @patch("app.services.message_processor.understand_message")
     def test_compound_message_reprompts_when_all_subevents_lack_data(self, mock_understand, mock_groq, mock_save_event):
@@ -149,7 +149,7 @@ class MessageProcessorTests(unittest.TestCase):
         mock_save_event.assert_not_called()
         self.assertNotIn("user-9", pending_confirmation_store.data)
 
-    @patch("app.services.message_processor.save_event")
+    @patch("app.storage.state_store.save_event")
     def test_confirm_pending_event_saves_staged_payload_and_triggers_flows(self, mock_save_event):
         pending_confirmation_store.data["user-4"] = {
             "raw_content": "rice came today",

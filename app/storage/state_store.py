@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from app.storage.database import (
+    commit_pending_confirmation,
     delete_pending_clarification,
     delete_pending_confirmation,
     get_pending_clarification,
@@ -8,6 +9,7 @@ from app.storage.database import (
     mark_processed_message,
     release_processed_message,
     reserve_processed_message,
+    save_event,
     set_pending_clarification,
     set_pending_confirmation,
 )
@@ -62,6 +64,20 @@ class PendingConfirmationStore(_JsonStateStore):
             delete_pending_confirmation(key)
             return
         self.data.pop(key, None)
+
+    def commit(self, key: str, events: list[dict], *, raw_content: str, language: str | None, input_type: str) -> bool:
+        """Consume the pending confirmation and save its events. False if none was pending."""
+        if self.use_database:
+            return commit_pending_confirmation(key, events, raw_content=raw_content, language=language, input_type=input_type)
+        if self.data.pop(key, None) is None:
+            return False
+        for event in events:
+            save_event(
+                store_id=key, input_type=input_type, raw_content=raw_content, language=language,
+                event_type=event["event_type"], extracted_data=event.get("extracted_data") or {},
+                process_now=True, confidence=0.8,
+            )
+        return True
 
 
 class ProcessedMessageStore:

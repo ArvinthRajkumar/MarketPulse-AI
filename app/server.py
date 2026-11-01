@@ -20,6 +20,7 @@ from app.services.alert_service import (
     send_working_capital_offer,
 )
 from app.services.audio_utils import AUDIO_FALLBACK, cleanup_audio, download_audio_from_url, download_whatsapp_audio, transcribe_audio_sarvam
+from app.services.formatters import build_unknown_reply
 from app.services.message_processor import BUTTON_CONFIRM_ID, BUTTON_EDIT_ID, cancel_pending_event, confirm_pending_event, process_business_message
 from app.services.whatsapp_utils import is_safe_url, send_whatsapp_buttons, send_whatsapp_message, verify_webhook_signature
 from app.storage.database import cleanup_stale_pending_states, init_db, ping_db, query_fragmented_inventory_items, query_store_last_language
@@ -67,6 +68,32 @@ def verify_webhook(request: Request):
     raise HTTPException(status_code=403, detail="Verification failed")
 
 
+_ERROR_MESSAGES = {
+    "tamil": "தகவல் கிடைக்கவில்லை. சற்று நேரம் கழித்து முயற்சிக்கவும்.",
+    "hindi": "जानकारी नहीं मिली। कुछ देर बाद कोशिश करें।",
+    "telugu": "సమాచారం దొరకలేదు. కాసేపు తర్వాత ప్రయత్నించండి.",
+    "kannada": "ಮಾಹಿತಿ ಸಿಗಲಿಲ್ಲ. ಸ್ವಲ್ಪ ಸಮಯ ಬಿಟ್ಟು ಪ್ರಯತ್ನಿಸಿ.",
+    "english": "Something went wrong. Please try again shortly.",
+}
+
+
+def _store_language(from_number: str) -> str:
+    return query_store_last_language(from_number) or "tamil"
+
+
+def _extract_messages(body) -> list[dict]:
+    """Every message in a webhook payload. Meta may batch several messages (and
+    several entries/changes) into one delivery; reading only [0][0][0] dropped
+    the rest silently. Status updates have no "messages" and yield nothing."""
+    messages = []
+    for entry in (body.get("entry") or []) if isinstance(body, dict) else []:
+        for change in entry.get("changes") or []:
+            for message in (change.get("value") or {}).get("messages") or []:
+                if isinstance(message, dict) and message.get("from"):
+                    messages.append(message)
+    return messages
+
+
 @app.post("/webhook")
 async def receive_message(request: Request):
     raw_body = await request.body()
@@ -76,18 +103,24 @@ async def receive_message(request: Request):
         raise HTTPException(status_code=403, detail="Invalid signature")
 
     try:
-        body = json.loads(raw_body)
-        message = body["entry"][0]["changes"][0]["value"]["messages"][0]
-    except Exception:
+        messages = _extract_messages(json.loads(raw_body))
+    except (ValueError, AttributeError):
+        messages = []
+    if not messages:
         logger.debug("Webhook payload has no actionable message (status update or malformed)")
         return {"status": "ok"}
 
+    results = [await _process_message(message) for message in messages]
+    return results[0] if len(results) == 1 else {"status": "ok", "messages": len(results)}
+
+
+async def _process_message(message: dict) -> dict:
     msg_type = message.get("type")
     message_id = message.get("id")
     from_number = message["from"]
     request_id = uuid.uuid4().hex[:12]
     message_timestamp = _parse_message_timestamp(message.get("timestamp"))
-    logger.info("req=%s msg_type=%s from=%s message_id=%s", request_id, msg_type, from_number, message_id)
+    logger.info("req=%s msg_type=%s store_id=%s message_id=%s", request_id, msg_type, from_number, message_id)
 
     if _is_stale_message(message_timestamp):
         logger.info("req=%s Ignoring stale message_id=%s timestamp=%s", request_id, message_id, message_timestamp)
@@ -97,69 +130,49 @@ async def receive_message(request: Request):
         logger.info("req=%s Skipping duplicate message_id=%s", request_id, message_id)
         return {"status": "ok", "deduplicated": True}
 
-    if is_rate_limited(from_number):
-        lang = query_store_last_language(from_number) or "tamil"
-        await _send_best_effort(from_number, _RATE_LIMIT_MESSAGES.get(lang, _RATE_LIMIT_MESSAGES["english"]))
-        processed_store.mark_processed(message_id)
-        return {"status": "ok", "rate_limited": True}
-
-    processing_completed = False
     try:
-        trigger_low_stock_scan_store_id = None
-        trigger_working_capital_offer_store_id = None
+        if is_rate_limited(from_number):
+            lang = _store_language(from_number)
+            await _send_best_effort(from_number, _RATE_LIMIT_MESSAGES.get(lang, _RATE_LIMIT_MESSAGES["english"]))
+            processed_store.mark_processed(message_id)
+            return {"status": "ok", "rate_limited": True}
 
         if msg_type == "text":
-            text = sanitize_input(message["text"]["body"])
+            text = sanitize_input((message.get("text") or {}).get("body"))
             logger.info("req=%s Text from %s (%d chars)", request_id, from_number, len(text))
             result = process_business_message(text, from_number)
         elif msg_type == "interactive":
             result = await _handle_interactive(message, from_number, request_id)
-            if isinstance(result, dict):
-                trigger_low_stock_scan_store_id = result.get("trigger_low_stock_scan_store_id") if result.get("trigger_low_stock_scan") else None
-                trigger_working_capital_offer_store_id = result.get("trigger_working_capital_offer_store_id") if result.get("trigger_working_capital_offer") else None
         elif msg_type == "audio":
-            result = await _handle_audio(message, from_number, message_id, request_id)
-            if result is None:
-                processing_completed = True
-                return {"status": "ok"}
+            result = await _handle_audio(message, from_number, request_id)
         else:
             processed_store.mark_processed(message_id)
-            processing_completed = True
             return {"status": "ok"}
 
         if result.get("needs_confirmation"):
             await _send_buttons(from_number, result["confirmation_text"], result["confirmation_buttons"], footer=result.get("confirmation_footer"))
         else:
             reply = result.get("clarification_question") if result.get("needs_clarification") else result.get("ai_reply")
-            reply = sanitize_output(reply)
-            await _send_best_effort(from_number, reply)
+            await _send_best_effort(from_number, sanitize_output(reply))
             # After restock, only send the working capital offer (not per-item low-stock
             # alerts) to avoid bombarding the user with multiple loan messages.
-            if trigger_working_capital_offer_store_id:
-                await send_working_capital_offer(trigger_working_capital_offer_store_id, result.get("language"))
-            elif trigger_low_stock_scan_store_id:
-                await send_low_stock_alerts(trigger_low_stock_scan_store_id)
+            if result.get("trigger_working_capital_offer"):
+                await send_working_capital_offer(from_number, result.get("language"))
+            elif result.get("trigger_low_stock_scan"):
+                await send_low_stock_alerts(from_number)
 
         processed_store.mark_processed(message_id)
-        processing_completed = True
         return {"status": "ok"}
     except Exception as exc:
         logger.error("req=%s Unhandled error processing message from %s: %s", request_id, from_number, exc, exc_info=True)
-        lang = query_store_last_language(from_number) or "tamil"
-        error_messages = {
-            "tamil": "தகவல் கிடைக்கவில்லை. சற்று நேரம் கழித்து முயற்சிக்கவும்.",
-            "hindi": "जानकारी नहीं मिली। कुछ देर बाद कोशिश करें।",
-            "telugu": "సమాచారం దొరకలేదు. కాసేపు తర్వాత ప్రయత్నించండి.",
-            "kannada": "ಮಾಹಿತಿ ಸಿಗಲಿಲ್ಲ. ಸ್ವಲ್ಪ ಸಮಯ ಬಿಟ್ಟು ಪ್ರಯತ್ನಿಸಿ.",
-            "english": "Something went wrong. Please try again shortly.",
-        }
-        await _send_best_effort(from_number, error_messages.get(lang, error_messages["english"]))
-        processed_store.mark_processed(message_id)
-        processing_completed = True
+        lang = _store_language(from_number)
+        await _send_best_effort(from_number, _ERROR_MESSAGES.get(lang, _ERROR_MESSAGES["english"]))
+        try:
+            processed_store.mark_processed(message_id)
+        except Exception:
+            # Leave the reservation; cleanup releases it so a Meta retry can run.
+            logger.error("req=%s Could not mark message_id=%s processed", request_id, message_id)
         return {"status": "ok", "error": True}
-    finally:
-        if not processing_completed:
-            processed_store.release(message_id)
 
 
 async def _handle_interactive(message: dict, from_number: str, request_id: str) -> dict:
@@ -174,40 +187,39 @@ async def _handle_interactive(message: dict, from_number: str, request_id: str) 
         return await handle_loan_offer_button(from_number, button_id)
     if button_id in {WORKING_CAPITAL_CHECK_ID, WORKING_CAPITAL_NOT_NOW_ID}:
         return await handle_working_capital_button(from_number, button_id)
-    return {"ai_reply": "Unsupported action.", "language": "english"}
+    language = _store_language(from_number)
+    return {"ai_reply": build_unknown_reply(language), "language": language}
 
 
-async def _handle_audio(message: dict, from_number: str, message_id: str, request_id: str) -> dict | None:
-    """Process voice note. Returns result dict, or None if message was already handled (early exit)."""
-    media_id = message["audio"].get("id")
+async def _handle_audio(message: dict, from_number: str, request_id: str) -> dict:
+    media_id = (message.get("audio") or {}).get("id")
     logger.info("req=%s Voice note from %s media_id=%s", request_id, from_number, media_id)
-    audio_path = await download_whatsapp_audio(media_id)
-    if not audio_path:
-        lang = query_store_last_language(from_number) or "tamil"
-        await _send_best_effort(from_number, AUDIO_FALLBACK.get(lang, AUDIO_FALLBACK["english"]))
-        processed_store.mark_processed(message_id)
-        return None
-
-    try:
-        transcript = await transcribe_audio_sarvam(audio_path)
-    finally:
-        cleanup_audio(audio_path)
+    audio_path = await download_whatsapp_audio(media_id) if media_id else None
+    transcript = None
+    if audio_path:
+        try:
+            transcript = await transcribe_audio_sarvam(audio_path)
+        finally:
+            cleanup_audio(audio_path)
 
     if not transcript:
-        lang = query_store_last_language(from_number) or "tamil"
-        await _send_best_effort(from_number, AUDIO_FALLBACK.get(lang, AUDIO_FALLBACK["english"]))
-        processed_store.mark_processed(message_id)
-        return None
+        lang = _store_language(from_number)
+        return {"ai_reply": AUDIO_FALLBACK.get(lang, AUDIO_FALLBACK["english"]), "language": lang}
 
     transcript = sanitize_input(transcript)
     logger.info("req=%s Voice transcript from %s (%d chars)", request_id, from_number, len(transcript))
     return process_business_message(transcript, from_number, input_type="voice")
 
 
-async def _send_best_effort(to: str, text: str):
+async def _send_best_effort(to: str, text: str | None):
+    if not text:
+        logger.error("Refusing to send an empty reply to %s", to)
+        return
     try:
         await send_whatsapp_message(to, text)
     except Exception as exc:
+        # send_whatsapp_message already logged Meta's error code; this keeps the
+        # webhook alive so the message is still marked processed.
         logger.error("WhatsApp send error to %s: %s", to, exc)
 
 
@@ -216,8 +228,10 @@ async def _send_buttons(to: str, text: str, buttons: list[dict[str, str]], foote
         await send_whatsapp_buttons(to, text, buttons, footer_text=footer)
     except Exception as exc:
         logger.error("WhatsApp interactive send error to %s: %s", to, exc)
-        fallback_text = f"{text}\n\nReply with CONFIRM or EDIT."
-        await _send_best_effort(to, fallback_text)
+        # The button titles are also accepted as typed replies (see
+        # message_processor._TYPED_CONFIRM / _TYPED_EDIT).
+        titles = " / ".join(button["title"] for button in buttons)
+        await _send_best_effort(to, f"{text}\n\n{titles}")
 
 
 def _parse_message_timestamp(timestamp_value) -> int | None:

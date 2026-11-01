@@ -113,11 +113,11 @@ Type messages like a kirana owner would. Prefix with `voice:<url>` to test audio
 Requires `ADMIN_MODE=true` and `ADMIN_PHONE` in `.env`. All single-store commands operate only on the admin phone number.
 
 ```bash
-ADMIN_MODE=true python scripts/admin_tools.py show       --phone +91XXXXXXXXXX
-ADMIN_MODE=true python scripts/admin_tools.py seed       --phone +91XXXXXXXXXX
-ADMIN_MODE=true python scripts/admin_tools.py clear      --phone +91XXXXXXXXXX
-ADMIN_MODE=true python scripts/admin_tools.py users
-ADMIN_MODE=true python scripts/admin_tools.py reset-all
+ADMIN_MODE=true python -m scripts.admin_tools show       --phone +91XXXXXXXXXX
+ADMIN_MODE=true python -m scripts.admin_tools seed       --phone +91XXXXXXXXXX
+ADMIN_MODE=true python -m scripts.admin_tools clear      --phone +91XXXXXXXXXX
+ADMIN_MODE=true python -m scripts.admin_tools users
+ADMIN_MODE=true python -m scripts.admin_tools reset-all
 ```
 
 ---

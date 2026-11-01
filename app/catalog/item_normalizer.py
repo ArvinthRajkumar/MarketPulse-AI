@@ -1,3 +1,5 @@
+import re
+
 from rapidfuzz import fuzz, process
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -2334,8 +2336,11 @@ ITEM_MAPPINGS = {
     "sabuunu": "bath_soap", "sabunu": "bath_soap",
 }
 
-# Build sorted keys list (longest first for substring matching)
+# Build sorted keys list (longest first for whole-word matching)
 _SORTED_KEYS = sorted(ITEM_MAPPINGS.keys(), key=len, reverse=True)
+# Separators between words in an item phrase. Keys contain only letters,
+# combining marks, digits, spaces and ' & -, so those are never split.
+_WORD_SPLIT = re.compile(r"[\s,.;:!?()/+*\"]+")
 
 # Tamil script display names (native script — overrides Romanised display_tamil in ITEM_CATALOG)
 _TAMIL_SCRIPT_DISPLAY: dict[str, str] = {
@@ -2576,15 +2581,19 @@ def normalize_item(text: str) -> str | dict:
     if not text:
         return text
 
-    cleaned = text.strip().lower()
+    cleaned = " ".join(text.lower().split())
 
     # 1. Exact match — 100% confidence
     if cleaned in ITEM_MAPPINGS:
         return ITEM_MAPPINGS[cleaned]
 
-    # 2. Substring match (longest key first) — high confidence
+    # 2. Whole-word match (longest key first) — high confidence. "50 kilo maavu"
+    # finds "maavu". A raw substring test also found "oil" inside "toilet
+    # cleaner" and "mosquito coil" (-> sunflower_oil), "rai" inside "raisins"
+    # and "grains" (-> mustard_seeds) and "bru" inside "brush" (-> bru_coffee).
+    padded = f" {_WORD_SPLIT.sub(' ', cleaned)} "
     for key in _SORTED_KEYS:
-        if key in cleaned:
+        if f" {key} " in padded:
             return ITEM_MAPPINGS[key]
 
     # 3. Fuzzy match — check score

@@ -9,6 +9,10 @@ load_dotenv()
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("marketpulse")
+# On Lambda the runtime has already attached a root handler, so basicConfig is
+# a no-op and the root level stays WARNING: every logger.info (request ids,
+# "Reply sent") was silently dropped from CloudWatch. Set the level explicitly.
+logger.setLevel(os.getenv("LOG_LEVEL", "INFO").upper())
 
 APP_TITLE = "MarketPulse AI"
 INDIA_TZ = ZoneInfo("Asia/Kolkata")
