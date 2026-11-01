@@ -16,6 +16,32 @@ def get_clarification_question(clarification: dict, language: str) -> str:
     return clarification.get("question_english", clarification["question_hindi"])
 
 
+_GREETING_REPLIES = {
+    "tamil": "வணக்கம் அண்ணா! நான் உங்க கடை சரக்கு உதவியாளர். வந்த சரக்கு, விற்பனை, கடன் விவரம் எல்லாம் மெசேஜ் அல்லது வாய்ஸ்ல அனுப்புங்க. ஸ்டாக் என்ன இருக்குன்னும் கேட்கலாம். உதாரணம்: 'அரிசி 10 கிலோ வந்துச்சு'",
+    "hindi": "नमस्ते भाई! मैं आपकी दुकान का स्टॉक सहायक हूँ। आया माल, बिक्री, उधार सब मैसेज या वॉइस में भेजो। स्टॉक भी पूछ सकते हो। उदाहरण: 'चावल 10 किलो आया'",
+    "telugu": "నమస్కారం అన్నా! నేను మీ షాప్ స్టాక్ సహాయకుడిని. వచ్చిన సరుకు, అమ్మకాలు, అప్పు వివరాలు మెసేజ్ లేదా వాయిస్‌లో పంపండి. స్టాక్ కూడా అడగవచ్చు. ఉదాహరణ: 'బియ్యం 10 కిలో వచ్చింది'",
+    "kannada": "ನಮಸ್ಕಾರ ಅಣ್ಣ! ನಾನು ನಿಮ್ಮ ಅಂಗಡಿಯ ಸ್ಟಾಕ್ ಸಹಾಯಕ. ಬಂದ ಸರಕು, ಮಾರಾಟ, ಸಾಲದ ವಿವರ ಮೆಸೇಜ್ ಅಥವಾ ವಾಯ್ಸ್‌ನಲ್ಲಿ ಕಳಿಸಿ. ಸ್ಟಾಕ್ ಕೂಡ ಕೇಳಬಹುದು. ಉದಾಹರಣೆ: 'ಅಕ್ಕಿ 10 ಕಿಲೋ ಬಂತು'",
+    "english": "Hello! I'm MarketPulse AI, your shop stock assistant. Send me stock that arrived, sales, or credit (udhaar) by text or voice. You can also ask what's in stock. Example: 'rice 10 kg arrived'",
+}
+
+# Never acknowledges or implies a save: only a confirmed write may do that.
+_UNKNOWN_REPLIES = {
+    "tamil": "மன்னிக்கவும், இந்த கோரிக்கையை என்னால் புரிந்துகொள்ள முடியவில்லை. இப்படி அனுப்புங்க: 'அரிசி 10 கிலோ வந்துச்சு' அல்லது 'ரவி 200 ரூபாய் கடன் வாங்கினார்'",
+    "hindi": "माफ़ करें, यह समझ नहीं आया। ऐसे भेजो: 'चावल 10 किलो आया' या 'रवि ने 200 रुपये उधार लिया'",
+    "telugu": "క్షమించండి, ఇది అర్థం కాలేదు. ఇలా పంపండి: 'బియ్యం 10 కిలో వచ్చింది' లేదా 'రవి 200 రూపాయలు అప్పు తీసుకున్నాడు'",
+    "kannada": "ಕ್ಷಮಿಸಿ, ಇದು ಅರ್ಥವಾಗಲಿಲ್ಲ. ಹೀಗೆ ಕಳಿಸಿ: 'ಅಕ್ಕಿ 10 ಕಿಲೋ ಬಂತು' ಅಥವಾ 'ರವಿ 200 ರೂಪಾಯಿ ಸಾಲ ತೆಗೆದುಕೊಂಡರು'",
+    "english": "Sorry, I didn't understand that. Try something like: 'rice 10 kg arrived' or 'Ravi took 200 rupees on credit'",
+}
+
+
+def build_greeting_reply(language: str) -> str:
+    return _GREETING_REPLIES.get(language, _GREETING_REPLIES["english"])
+
+
+def build_unknown_reply(language: str) -> str:
+    return _UNKNOWN_REPLIES.get(language, _UNKNOWN_REPLIES["english"])
+
+
 def build_resolution_reply(item_id: str, language: str) -> str:
     display = get_display_name(item_id, language if language in {"tamil", "hindi", "telugu", "kannada", "english"} else "english")
     if language == "tamil":

@@ -4,7 +4,7 @@ import json
 
 from app.catalog.item_normalizer import get_brand_owner, get_category, get_display_name, normalize_item, resolve_clarification
 from app.core.config import GROQ_MODEL, groq_client, logger
-from app.core.prompts import CLASSIFY_SYSTEM_PROMPT, COMPOUND_EXTRACT_PROMPT, TEST_EXTRACT_PROMPT, get_reply_system_prompt
+from app.core.prompts import CLASSIFY_SYSTEM_PROMPT, COMPOUND_EXTRACT_PROMPT, TEST_EXTRACT_PROMPT
 from app.services.forecast_service import get_reorder_suggestions
 from app.services.formatters import (
     build_confirmation_buttons,
@@ -13,8 +13,10 @@ from app.services.formatters import (
     build_confirmation_saved_reply,
     build_confirmation_text,
     build_extraction_retry_reply,
+    build_greeting_reply,
     build_missing_confirmation_reply,
     build_resolution_reply,
+    build_unknown_reply,
     format_inventory_response,
     format_reorder_suggestions,
     format_udhaar_response,
@@ -23,6 +25,7 @@ from app.services.formatters import (
 from app.services.message_understanding import understand_message
 from app.storage.database import query_inventory, query_udhaar, save_event
 from app.storage.state_store import pending_confirmation_store, pending_store
+from app.utils.greetings import greeting_language
 from app.utils.input_utils import is_prompt_injection
 
 EVENT_TYPES = {
@@ -98,31 +101,6 @@ def save_processed_event(*, from_number: str, text: str, input_language: str, ev
     )
 
 
-def build_fallback_reply(text: str, reply_language: str) -> str:
-    try:
-        if groq_client is None:
-            raise RuntimeError("Groq client unavailable")
-        response = groq_client.chat.completions.create(
-            model=GROQ_MODEL,
-            max_tokens=256,
-            messages=[
-                {"role": "system", "content": get_reply_system_prompt(reply_language)},
-                {"role": "user", "content": text},
-            ],
-        )
-        return response.choices[0].message.content
-    except Exception as exc:
-        logger.error("Groq fallback reply error: %s", exc)
-        fallback = {
-            "tamil": "சரி அண்ணா, பதிவு பண்ணிட்டேன்!",
-            "hindi": "ठीक है भाई, नोट कर लिया!",
-            "telugu": "సరే అన్నా, నోట్ చేసాను!",
-            "kannada": "ಸರಿ ಅಣ್ಣ, ನೋಂದಾಯಿಸಿದ್ದೇನೆ!",
-            "english": "Okay, noted!",
-        }
-        return fallback.get(reply_language, fallback["english"])
-
-
 def handle_query(event_type: str, from_number: str, text: str, language: str, input_type: str = "text") -> dict:
     if event_type == "stock_query":
         reply = format_inventory_response(query_inventory(from_number), language)
@@ -141,8 +119,9 @@ def handle_query(event_type: str, from_number: str, text: str, language: str, in
     }
 
 
-def build_clarification_response(*, from_number: str, text: str, reply_language: str, input_language: str, event_type: str, ai_reply: str, extracted_data: dict, clarifications_needed: list[dict], input_type: str):
+def build_clarification_response(*, from_number: str, text: str, reply_language: str, input_language: str, event_type: str, extracted_data: dict, clarifications_needed: list[dict], input_type: str):
     clarification = clarifications_needed[0]
+    question = get_clarification_question(clarification, reply_language)
     pending_store.set(
         from_number,
         {
@@ -162,16 +141,17 @@ def build_clarification_response(*, from_number: str, text: str, reply_language:
         "from_number": from_number,
         "message": text,
         "language": reply_language,
-        "ai_reply": ai_reply,
+        "ai_reply": question,
         "event_type": event_type,
         "extracted_data": extracted_data,
         "needs_clarification": True,
-        "clarification_question": get_clarification_question(clarification, reply_language),
+        "clarification_question": question,
         "clarification_options": clarification["options"],
     }
 
 
 def build_confirmation_response(*, from_number: str, text: str, input_type: str, reply_language: str, input_language: str, event_type: str, extracted_data: dict):
+    confirmation_text = build_confirmation_text(event_type=event_type, extracted_data=extracted_data, language=reply_language)
     pending_confirmation_store.set(
         from_number,
         {
@@ -191,7 +171,8 @@ def build_confirmation_response(*, from_number: str, text: str, input_type: str,
         "event_type": event_type,
         "extracted_data": extracted_data,
         "needs_confirmation": True,
-        "confirmation_text": build_confirmation_text(event_type=event_type, extracted_data=extracted_data, language=reply_language),
+        "ai_reply": confirmation_text,
+        "confirmation_text": confirmation_text,
         "confirmation_footer": build_confirmation_footer(reply_language),
         "confirmation_buttons": build_confirmation_buttons(reply_language),
     }
@@ -307,13 +288,12 @@ def _handle_compound_message(text: str, from_number: str, input_type: str, reply
             "message": text,
             "input_type": input_type,
             "language": reply_language,
-            "ai_reply": build_fallback_reply(text, reply_language),
+            "ai_reply": build_extraction_retry_reply("restock", reply_language),
             "event_type": "unknown",
             "extracted_data": {},
         }
 
     events = parsed.get("events") or []
-    ai_reply = parsed.get("reply") or build_fallback_reply(text, reply_language)
 
     # Normalize items in all events
     for event in events:
@@ -340,7 +320,7 @@ def _handle_compound_message(text: str, from_number: str, input_type: str, reply
             "message": text,
             "input_type": input_type,
             "language": reply_language,
-            "ai_reply": ai_reply,
+            "ai_reply": build_extraction_retry_reply("restock", reply_language),
             "event_type": "unknown",
             "extracted_data": {},
         }
@@ -367,7 +347,7 @@ def _handle_compound_message(text: str, from_number: str, input_type: str, reply
         "language": reply_language,
         "event_type": "compound",
         "extracted_data": {},
-        "ai_reply": ai_reply,
+        "ai_reply": confirmation_text,
         "needs_confirmation": True,
         "confirmation_text": confirmation_text,
         "confirmation_footer": build_confirmation_footer(reply_language),
@@ -382,19 +362,12 @@ def process_business_message(text: str, from_number: str, input_type: str = "tex
     cleaned_message = understanding.cleaned_message
 
     if is_prompt_injection(cleaned_message):
-        reject = {
-            "tamil": "மன்னிக்கவும், இந்த கோரிக்கையை என்னால் புரிந்துகொள்ள முடியவில்லை.",
-            "hindi": "माफ़ करें, यह समझ नहीं आया। स्टॉक अपडेट बताएं।",
-            "telugu": "క్షమించండి, ఇది అర్థం కాలేదు. స్టాక్ అప్‌డేట్ చెప్పండి.",
-            "kannada": "ಕ್ಷಮಿಸಿ, ಇದು ಅರ್ಥವಾಗಲಿಲ್ಲ. ಸ್ಟಾಕ್ ಅಪ್‌ಡೇಟ್ ಕಳಿಸಿ.",
-            "english": "Sorry, I didn't understand. Please send a stock update!",
-        }
         return {
             "from_number": from_number,
             "message": text,
             "input_type": input_type,
             "language": reply_language,
-            "ai_reply": reject.get(reply_language, reject["english"]),
+            "ai_reply": build_unknown_reply(reply_language),
             "event_type": "unknown",
             "extracted_data": {},
         }
@@ -439,6 +412,21 @@ def process_business_message(text: str, from_number: str, input_type: str = "tex
     if pending_confirmation:
         pending_confirmation_store.delete(from_number)
 
+    # Greetings and help requests never reach the LLM. Without this, "Hello"
+    # fell through to unknown and the LLM wrote "Okay, noted!", implying a save.
+    greeting_lang = greeting_language(cleaned_message)
+    if greeting_lang:
+        language = understanding.reply_language_override or greeting_lang
+        return {
+            "from_number": from_number,
+            "message": text,
+            "input_type": input_type,
+            "language": language,
+            "ai_reply": build_greeting_reply(language),
+            "event_type": "greeting",
+            "extracted_data": {},
+        }
+
     try:
         if groq_client is None:
             raise RuntimeError("Groq client unavailable")
@@ -461,17 +449,15 @@ def process_business_message(text: str, from_number: str, input_type: str = "tex
     if event_type == "compound":
         return _handle_compound_message(text, from_number, input_type, reply_language, input_language)
 
-    # For unknown/out-of-scope messages, skip extraction entirely.
-    # TEST_EXTRACT_PROMPT gives Groq too much freedom and causes hallucinated replies
-    # (e.g. promising to arrange money). build_fallback_reply uses SYSTEM_PROMPT which
-    # now has hard limits on what the bot can and cannot promise.
+    # Unknown/out-of-scope: a fixed "did not understand" reply with examples. No
+    # LLM-written text here, so nothing can acknowledge a save that never happened.
     if event_type == "unknown":
         return {
             "from_number": from_number,
             "message": text,
             "input_type": input_type,
             "language": reply_language,
-            "ai_reply": build_fallback_reply(cleaned_message, reply_language),
+            "ai_reply": build_unknown_reply(reply_language),
             "event_type": "unknown",
             "extracted_data": {},
         }
@@ -490,11 +476,9 @@ def process_business_message(text: str, from_number: str, input_type: str = "tex
         parsed = json.loads(response.choices[0].message.content)
         event_type = normalize_event_type(parsed.get("event_type", event_type))
         extracted_data = parsed.get("extracted_data", {})
-        ai_reply = parsed.get("reply")
     except Exception as exc:
         logger.error("Groq extract error: %s", exc)
         extracted_data = {}
-        ai_reply = None
         # Keep the classified event_type — don't downgrade to unknown just
         # because JSON extraction failed. A restock is still a restock even
         # if we couldn't parse the quantity.
@@ -519,8 +503,6 @@ def process_business_message(text: str, from_number: str, input_type: str = "tex
             "extracted_data": {},
         }
 
-    ai_reply = ai_reply or build_fallback_reply(cleaned_message, reply_language)
-
     clarifications_needed = _normalize_extracted_items(extracted_data)
     if clarifications_needed:
         return build_clarification_response(
@@ -529,43 +511,18 @@ def process_business_message(text: str, from_number: str, input_type: str = "tex
             reply_language=reply_language,
             input_language=input_language,
             event_type=event_type,
-            ai_reply=ai_reply,
             extracted_data=extracted_data,
             clarifications_needed=clarifications_needed,
             input_type=input_type,
         )
 
-    if event_type in CONFIRMABLE_EVENT_TYPES:
-        response = build_confirmation_response(
-            from_number=from_number,
-            text=text,
-            input_type=input_type,
-            reply_language=reply_language,
-            input_language=input_language,
-            event_type=event_type,
-            extracted_data=extracted_data,
-        )
-        response["ai_reply"] = ai_reply
-        return response
-
-    try:
-        save_processed_event(
-            from_number=from_number,
-            text=text,
-            input_language=input_language,
-            event_type=event_type,
-            extracted_data=extracted_data,
-            input_type=input_type,
-        )
-    except Exception as exc:
-        logger.error("Database save error: %s", exc)
-
-    return {
-        "from_number": from_number,
-        "message": text,
-        "input_type": input_type,
-        "language": reply_language,
-        "ai_reply": ai_reply,
-        "event_type": event_type,
-        "extracted_data": extracted_data,
-    }
+    # Every remaining event_type is confirmable: stage it and wait for the owner's tap.
+    return build_confirmation_response(
+        from_number=from_number,
+        text=text,
+        input_type=input_type,
+        reply_language=reply_language,
+        input_language=input_language,
+        event_type=event_type,
+        extracted_data=extracted_data,
+    )
