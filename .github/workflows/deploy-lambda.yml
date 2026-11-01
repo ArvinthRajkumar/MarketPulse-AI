@@ -11,7 +11,7 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 # Cancel in-progress runs when a new commit is pushed to the same ref.
-# Never cancel deploys on main — use a unique group per SHA for main pushes.
+# Never cancel deploys on main - use a unique group per SHA for main pushes.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -19,9 +19,23 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      # Disposable Postgres for tests/test_database_integration.py.
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: marketpulse_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       GROQ_API_KEY: test-key
       DATABASE_URL: ""
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/marketpulse_test
       VERIFY_TOKEN: test-verify-token
       TEST_API_KEY: test-api-key
       ALERTS_API_KEY: test-alerts-key
@@ -36,12 +50,13 @@ jobs:
       - run: pip install -r requirements.txt coverage
       - name: Run tests with coverage
         run: |
-          coverage run --source=app -m unittest discover -s tests -v
+          coverage run --source=app -m unittest discover -s tests -t . -v
           coverage report -m --skip-covered --fail-under=0
 
+  # Blocks deploy: a known-vulnerable dependency must not reach Lambda. To ship
+  # an urgent fix past an unfixable advisory, add --ignore-vuln <ID> below.
   security:
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -54,7 +69,7 @@ jobs:
         run: pip-audit --requirement requirements.txt --strict
 
   deploy:
-    needs: test
+    needs: [test, security]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
 
@@ -62,7 +77,7 @@ jobs:
       - name: Check required secrets
         run: |
           if [ -z "${{ secrets.AWS_ACCESS_KEY_ID }}" ] || [ -z "${{ secrets.GROQ_API_KEY }}" ]; then
-            echo "::warning::Required deploy secrets not configured — skipping deploy"
+            echo "::warning::Required deploy secrets not configured - skipping deploy"
             echo "SKIP_DEPLOY=true" >> "$GITHUB_ENV"
           fi
 
@@ -142,6 +157,34 @@ jobs:
           (cd build && zip -r ../deploy.zip . -x '__pycache__/*' '*.pyc' -q)
           echo "App package: $(du -h deploy.zip | cut -f1)"
 
+      # Fail before touching the function if no Groq model is configured: an
+      # empty or retired model list is how production went silent. Source, in
+      # order: GitHub secret/variable GROQ_MODELS, then GROQ_MODEL, then what is
+      # already set on the Lambda. The resolved list is printed and written to
+      # the function in the next step.
+      - name: Resolve GROQ_MODELS
+        if: env.SKIP_DEPLOY != 'true'
+        env:
+          GROQ_MODELS_INPUT: ${{ secrets.GROQ_MODELS || vars.GROQ_MODELS }}
+          GROQ_MODEL_INPUT: ${{ secrets.GROQ_MODEL || vars.GROQ_MODEL }}
+        run: |
+          set -euo pipefail
+          RAW="${GROQ_MODELS_INPUT:-${GROQ_MODEL_INPUT:-}}"
+          SOURCE="GitHub secrets/variables"
+          if [ -z "$RAW" ]; then
+            RAW=$(aws lambda get-function-configuration --function-name marketpulse-ai \
+              --query 'Environment.Variables' --output json \
+              | jq -r '(. // {}) | .GROQ_MODELS // .GROQ_MODEL // ""')
+            SOURCE="existing Lambda environment"
+          fi
+          MODELS=$(printf '%s' "$RAW" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' | paste -sd, - || true)
+          if [ -z "$MODELS" ]; then
+            echo "::error::GROQ_MODELS resolves to nothing. Set the GROQ_MODELS secret or variable (comma separated, e.g. qwen/qwen3.8-27b,openai/gpt-oss-120b)."
+            exit 1
+          fi
+          echo "Resolved GROQ_MODELS from $SOURCE: $MODELS"
+          echo "GROQ_MODELS_RESOLVED=$MODELS" >> "$GITHUB_ENV"
+
       - name: Deploy to Lambda
         if: env.SKIP_DEPLOY != 'true'
         env:
@@ -166,9 +209,16 @@ jobs:
           echo "Waiting for update to complete..."
           aws lambda wait function-updated --function-name marketpulse-ai
 
-          # Build the environment JSON safely via jq so values with special
-          # characters (spaces, quotes, commas) don't corrupt the payload.
-          ENV_JSON=$(jq -n \
+          # Merge into the function's existing environment instead of replacing
+          # it: variables set by hand on the Lambda (ENABLE_TEST_ENDPOINT,
+          # LOAN_FEATURE_ENABLED, LOG_LEVEL, GROQ_MODEL...) used to be wiped on
+          # every deploy. Secrets that are empty in GitHub are skipped so they
+          # never blank a value that is set on the function. jq builds the JSON
+          # so values with quotes, spaces or commas stay intact.
+          EXISTING_ENV=$(aws lambda get-function-configuration \
+            --function-name marketpulse-ai \
+            --query 'Environment.Variables' --output json)
+          NEW_ENV=$(jq -n \
             --arg GROQ_API_KEY "$GROQ_API_KEY" \
             --arg WHATSAPP_TOKEN "$WHATSAPP_TOKEN" \
             --arg WHATSAPP_PHONE_NUMBER_ID "$WHATSAPP_PHONE_NUMBER_ID" \
@@ -181,7 +231,8 @@ jobs:
             --arg RESTOCK_LOAN_AMOUNT "$RESTOCK_LOAN_AMOUNT" \
             --arg WORKING_CAPITAL_LOAN_AMOUNT "$WORKING_CAPITAL_LOAN_AMOUNT" \
             --arg LOAN_WAITLIST_URL "$LOAN_WAITLIST_URL" \
-            '{Variables: {
+            --arg GROQ_MODELS "$GROQ_MODELS_RESOLVED" \
+            '{
               GROQ_API_KEY: $GROQ_API_KEY,
               WHATSAPP_TOKEN: $WHATSAPP_TOKEN,
               WHATSAPP_PHONE_NUMBER_ID: $WHATSAPP_PHONE_NUMBER_ID,
@@ -193,8 +244,15 @@ jobs:
               ALERTS_API_KEY: $ALERTS_API_KEY,
               RESTOCK_LOAN_AMOUNT: $RESTOCK_LOAN_AMOUNT,
               WORKING_CAPITAL_LOAN_AMOUNT: $WORKING_CAPITAL_LOAN_AMOUNT,
-              LOAN_WAITLIST_URL: $LOAN_WAITLIST_URL
-            }}')
+              LOAN_WAITLIST_URL: $LOAN_WAITLIST_URL,
+              GROQ_MODELS: $GROQ_MODELS
+            }')
+          ENV_JSON=$(jq -n \
+            --argjson existing "$EXISTING_ENV" \
+            --argjson new "$NEW_ENV" \
+            '{Variables: (($existing // {}) * ($new | with_entries(select(.value != ""))))}')
+          echo "Lambda env keys after merge: $(echo "$ENV_JSON" | jq -c '.Variables | keys')"
+          echo "GROQ_MODELS on the function: $(echo "$ENV_JSON" | jq -r '.Variables.GROQ_MODELS')"
 
           aws lambda update-function-configuration \
             --function-name marketpulse-ai \
@@ -205,10 +263,41 @@ jobs:
           echo "Waiting for configuration update..."
           aws lambda wait function-updated --function-name marketpulse-ai
 
+      # Voice notes run in an async self-invocation (app/services/voice_jobs.py).
+      # The worker already sends its own error reply, so Lambda's automatic
+      # async retries would only duplicate messages. Non-fatal: the deploy
+      # user may lack lambda:PutFunctionEventInvokeConfig.
+      - name: Disable async retries for the voice worker
+        if: env.SKIP_DEPLOY != 'true'
+        run: |
+          aws lambda put-function-event-invoke-config \
+            --function-name marketpulse-ai \
+            --maximum-retry-attempts 0 \
+            --maximum-event-age-in-seconds 600 \
+            || echo "::warning::Could not set async retry config; set MaximumRetryAttempts=0 by hand"
+
+      # The old check invoked with '{}', which Mangum cannot route; the
+      # function errored but StatusCode was still 200, so it always "passed".
+      # This sends a real API Gateway event for GET /health and fails the job
+      # unless the app answers 200.
       - name: Verify deployment
         if: env.SKIP_DEPLOY != 'true'
         run: |
-          aws lambda invoke --function-name marketpulse-ai \
-            --payload '{}' /dev/null \
-            --query '{StatusCode:StatusCode}' 2>/dev/null \
-            && echo "Lambda invoke OK" || echo "::warning::Lambda invoke check failed"
+          set -euo pipefail
+          EVENT='{"resource":"/{proxy+}","path":"/prod/health","httpMethod":"GET","headers":{"Host":"smoke.test"},"multiValueHeaders":{"Host":["smoke.test"]},"queryStringParameters":null,"multiValueQueryStringParameters":null,"requestContext":{"resourcePath":"/{proxy+}","httpMethod":"GET","stage":"prod","identity":{"sourceIp":"127.0.0.1"}},"body":null,"isBase64Encoded":false}'
+          FUNCTION_ERROR=$(aws lambda invoke --function-name marketpulse-ai \
+            --cli-binary-format raw-in-base64-out \
+            --payload "$EVENT" response.json \
+            --query 'FunctionError' --output text)
+          cat response.json; echo
+          if [ "$FUNCTION_ERROR" != "None" ]; then
+            echo "::error::Lambda raised $FUNCTION_ERROR on /health"; exit 1
+          fi
+          STATUS=$(jq -r '.statusCode' response.json)
+          if [ "$STATUS" != "200" ]; then
+            echo "::error::/health returned $STATUS"; exit 1
+          fi
+          echo "LLM models: $(jq -c '.body | fromjson | .llm' response.json)"
+          if [ "$(jq -r '.body | fromjson | .db' response.json)" != "true" ]; then
+            echo "::warning::/health reports the database as unreachable"
+          fi

@@ -11,6 +11,7 @@ from app.services.alert_service import (
 
 
 class AlertServiceTests(unittest.IsolatedAsyncioTestCase):
+    @patch("app.services.alert_service.LOAN_FEATURE_ENABLED", True)
     @patch("app.services.alert_service.mark_low_stock_alert_sent")
     @patch("app.services.alert_service.send_whatsapp_buttons", new_callable=AsyncMock)
     @patch("app.services.alert_service.query_store_last_language", return_value="english")
@@ -34,6 +35,29 @@ class AlertServiceTests(unittest.IsolatedAsyncioTestCase):
         mock_mark.assert_called_once_with("919999999999", "rice", 5)
         mock_language.assert_called_once_with("919999999999")
 
+    @patch("app.services.alert_service.mark_low_stock_alert_sent")
+    @patch("app.services.alert_service.send_whatsapp_message", new_callable=AsyncMock)
+    @patch("app.services.alert_service.send_whatsapp_buttons", new_callable=AsyncMock)
+    @patch("app.services.alert_service.query_store_last_language", return_value="english")
+    @patch("app.services.alert_service.query_low_stock_alert_candidates")
+    async def test_low_stock_alert_without_loan_feature_is_plain_text(self, mock_candidates, _lang, mock_buttons, mock_text, mock_mark):
+        mock_candidates.return_value = [{"store_id": "919999999999", "item_normalised": "rice", "estimated_qty": 2, "qty_unit": "kg", "estimated_days_remaining": None}]
+        result = await send_low_stock_alerts("919999999999")
+        self.assertEqual(result["sent_count"], 1)
+        mock_buttons.assert_not_awaited()
+        text = mock_text.await_args.args[1]
+        self.assertIn("running low on Rice", text)
+        self.assertNotIn("loan", text.lower())
+        self.assertNotIn("Rs", text)
+        mock_mark.assert_called_once()
+
+    @patch("app.services.alert_service.send_whatsapp_buttons", new_callable=AsyncMock)
+    async def test_working_capital_offer_not_sent_without_loan_feature(self, mock_buttons):
+        result = await send_working_capital_offer("919999999999", "english")
+        self.assertFalse(result["sent"])
+        mock_buttons.assert_not_awaited()
+
+    @patch("app.services.alert_service.LOAN_FEATURE_ENABLED", True)
     @patch("app.services.alert_service.send_whatsapp_buttons", new_callable=AsyncMock)
     async def test_send_working_capital_offer_sends_buttons(self, mock_buttons):
         result = await send_working_capital_offer("919999999999", "english")

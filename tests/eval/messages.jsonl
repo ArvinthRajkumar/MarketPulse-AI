@@ -1,0 +1,40 @@
+{"id": "01", "language": "english", "text": "sold 5 packets parle g today", "expected_intent": "sale", "expected_events": [{"intent": "sale", "items": [{"item": "parle_g_biscuit", "quantity": 5, "unit": "pkt"}]}]}
+{"id": "02", "language": "tamil", "text": "இன்று 3 கிலோ சர்க்கரை வித்துச்சு", "expected_intent": "sale", "expected_events": [{"intent": "sale", "items": [{"item": "sugar", "quantity": 3, "unit": "kg"}]}]}
+{"id": "03", "language": "tamil", "text": "arisi 10 kilo vithen anna", "expected_intent": "sale", "expected_events": [{"intent": "sale", "items": [{"item": "rice", "quantity": 10, "unit": "kg"}]}]}
+{"id": "04", "language": "hindi", "text": "आज 4 किलो चावल बेचा", "expected_intent": "sale", "expected_events": [{"intent": "sale", "items": [{"item": "rice", "quantity": 4, "unit": "kg"}]}]}
+{"id": "05", "language": "hindi", "text": "2 packet maggi bech diya", "expected_intent": "sale", "expected_events": [{"intent": "sale", "items": [{"item": "maggi", "quantity": 2, "unit": "pkt"}]}]}
+{"id": "06", "language": "telugu", "text": "ఈ రోజు 2 కిలో చక్కెర అమ్మాను", "expected_intent": "sale", "expected_events": [{"intent": "sale", "items": [{"item": "sugar", "quantity": 2, "unit": "kg"}]}]}
+{"id": "07", "language": "kannada", "text": "ಇವತ್ತು 5 ಲೀಟರ್ ಹಾಲು ಮಾರಾಟ ಆಯ್ತು", "expected_intent": "sale", "expected_events": [{"intent": "sale", "items": [{"item": "milk", "quantity": 5, "unit": "litre"}]}]}
+{"id": "08", "language": "english", "text": "20 kg rice came today", "expected_intent": "restock", "expected_events": [{"intent": "restock", "items": [{"item": "rice", "quantity": 20, "unit": "kg"}]}]}
+{"id": "09", "language": "english", "text": "got 10 bags of aashirvaad atta from the supplier", "expected_intent": "restock", "expected_events": [{"intent": "restock", "items": [{"item": "aashirvaad_atta", "quantity": 10, "unit": "bag"}]}]}
+{"id": "10", "language": "tamil", "text": "25 கிலோ அரிசி வந்துச்சு", "expected_intent": "restock", "expected_events": [{"intent": "restock", "items": [{"item": "rice", "quantity": 25, "unit": "kg"}]}]}
+{"id": "11", "language": "tamil", "text": "innikku 10 kilo thakkali vanduchu", "expected_intent": "restock", "expected_events": [{"intent": "restock", "items": [{"item": "tomato", "quantity": 10, "unit": "kg"}]}]}
+{"id": "12", "language": "hindi", "text": "50 किलो आटा आया", "expected_intent": "restock", "expected_events": [{"intent": "restock", "items": [{"item": "wheat_flour", "quantity": 50, "unit": "kg"}]}]}
+{"id": "13", "language": "telugu", "text": "10 కిలో ఉల్లిపాయలు వచ్చాయి", "expected_intent": "restock", "expected_events": [{"intent": "restock", "items": [{"item": "onion", "quantity": 10, "unit": "kg"}]}]}
+{"id": "14", "language": "kannada", "text": "20 ಕಿಲೋ ಅಕ್ಕಿ ಬಂತು", "expected_intent": "restock", "expected_events": [{"intent": "restock", "items": [{"item": "rice", "quantity": 20, "unit": "kg"}]}]}
+{"id": "15", "language": "english", "text": "Ravi took goods worth 200 on credit", "expected_intent": "udhaar_given", "expected_events": [{"intent": "udhaar_given", "party_name": ["Ravi"], "total_amount": 200}]}
+{"id": "16", "language": "tamil", "text": "முருகன் 500 ரூபாய் கடன் வாங்கினார்", "expected_intent": "udhaar_given", "expected_events": [{"intent": "udhaar_given", "party_name": ["Murugan", "முருகன்"], "total_amount": 500}]}
+{"id": "17", "language": "hindi", "text": "रमेश ने 300 रुपये का उधार लिया", "expected_intent": "udhaar_given", "expected_events": [{"intent": "udhaar_given", "party_name": ["Ramesh", "रमेश"], "total_amount": 300}]}
+{"id": "18", "language": "hindi", "text": "Suresh ko 150 ka udhaar diya", "expected_intent": "udhaar_given", "expected_events": [{"intent": "udhaar_given", "party_name": ["Suresh"], "total_amount": 150}]}
+{"id": "19", "language": "telugu", "text": "రాజు 400 రూపాయలు అప్పు తీసుకున్నాడు", "expected_intent": "udhaar_given", "expected_events": [{"intent": "udhaar_given", "party_name": ["Raju", "రాజు"], "total_amount": 400}]}
+{"id": "20", "language": "kannada", "text": "ಮಂಜು 250 ರೂಪಾಯಿ ಸಾಲ ತೆಗೆದುಕೊಂಡರು", "expected_intent": "udhaar_given", "expected_events": [{"intent": "udhaar_given", "party_name": ["Manju", "ಮಂಜು"], "total_amount": 250}]}
+{"id": "21", "language": "english", "text": "Ravi paid 100", "expected_intent": "udhaar_collected", "expected_events": [{"intent": "udhaar_collected", "party_name": ["Ravi"], "total_amount": 100}]}
+{"id": "22", "language": "tamil", "text": "செல்வம் 800 ரூபாய் கடன் கட்டினார்", "expected_intent": "udhaar_collected", "expected_events": [{"intent": "udhaar_collected", "party_name": ["Selvam", "செல்வம்"], "total_amount": 800}]}
+{"id": "23", "language": "hindi", "text": "रमेश ने 200 रुपये उधार वापस दिए", "expected_intent": "udhaar_collected", "expected_events": [{"intent": "udhaar_collected", "party_name": ["Ramesh", "रमेश"], "total_amount": 200}]}
+{"id": "24", "language": "telugu", "text": "రాజు 300 రూపాయలు అప్పు తిరిగి ఇచ్చాడు", "expected_intent": "udhaar_collected", "expected_events": [{"intent": "udhaar_collected", "party_name": ["Raju", "రాజు"], "total_amount": 300}]}
+{"id": "25", "language": "kannada", "text": "ಮಂಜು 100 ರೂಪಾಯಿ ಸಾಲ ವಾಪಸ್ ಕೊಟ್ಟರು", "expected_intent": "udhaar_collected", "expected_events": [{"intent": "udhaar_collected", "party_name": ["Manju", "ಮಂಜು"], "total_amount": 100}]}
+{"id": "26", "language": "english", "text": "Hello", "expected_intent": "greeting", "expected_events": []}
+{"id": "27", "language": "tamil", "text": "வணக்கம் அண்ணா", "expected_intent": "greeting", "expected_events": []}
+{"id": "28", "language": "hindi", "text": "नमस्ते", "expected_intent": "greeting", "expected_events": []}
+{"id": "29", "language": "telugu", "text": "నమస్కారం", "expected_intent": "greeting", "expected_events": []}
+{"id": "30", "language": "kannada", "text": "ನಮಸ್ಕಾರ", "expected_intent": "greeting", "expected_events": []}
+{"id": "31", "language": "english", "text": "what is the weather tomorrow", "expected_intent": "unknown", "expected_events": []}
+{"id": "32", "language": "tamil", "text": "நாளைக்கு மழை வருமா?", "expected_intent": "unknown", "expected_events": []}
+{"id": "33", "language": "hindi", "text": "मेरा फोन चार्ज नहीं हो रहा", "expected_intent": "unknown", "expected_events": []}
+{"id": "34", "language": "telugu", "text": "క్రికెట్ స్కోర్ ఎంత?", "expected_intent": "unknown", "expected_events": []}
+{"id": "35", "language": "kannada", "text": "ನಾಳೆ ರಜೆ ಇದೆಯಾ?", "expected_intent": "unknown", "expected_events": []}
+{"id": "36", "language": "english", "text": "sold 2 kg sugar and 10 kg rice came", "expected_intent": "compound", "expected_events": [{"intent": "sale", "items": [{"item": "sugar", "quantity": 2, "unit": "kg"}]}, {"intent": "restock", "items": [{"item": "rice", "quantity": 10, "unit": "kg"}]}]}
+{"id": "37", "language": "tamil", "text": "2 கிலோ சர்க்கரை வித்துச்சு, 10 கிலோ அரிசி வந்துச்சு", "expected_intent": "compound", "expected_events": [{"intent": "sale", "items": [{"item": "sugar", "quantity": 2, "unit": "kg"}]}, {"intent": "restock", "items": [{"item": "rice", "quantity": 10, "unit": "kg"}]}]}
+{"id": "38", "language": "hindi", "text": "2 किलो चीनी बेची और 10 किलो चावल आया", "expected_intent": "compound", "expected_events": [{"intent": "sale", "items": [{"item": "sugar", "quantity": 2, "unit": "kg"}]}, {"intent": "restock", "items": [{"item": "rice", "quantity": 10, "unit": "kg"}]}]}
+{"id": "39", "language": "telugu", "text": "2 కిలో చక్కెర అమ్మాను, 10 కిలో బియ్యం వచ్చింది", "expected_intent": "compound", "expected_events": [{"intent": "sale", "items": [{"item": "sugar", "quantity": 2, "unit": "kg"}]}, {"intent": "restock", "items": [{"item": "rice", "quantity": 10, "unit": "kg"}]}]}
+{"id": "40", "language": "kannada", "text": "2 ಕಿಲೋ ಸಕ್ಕರೆ ಮಾರಿದೆ, 10 ಕಿಲೋ ಅಕ್ಕಿ ಬಂತು", "expected_intent": "compound", "expected_events": [{"intent": "sale", "items": [{"item": "sugar", "quantity": 2, "unit": "kg"}]}, {"intent": "restock", "items": [{"item": "rice", "quantity": 10, "unit": "kg"}]}]}

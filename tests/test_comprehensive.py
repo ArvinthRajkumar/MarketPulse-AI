@@ -51,7 +51,6 @@ from app.utils.language_utils import heuristic_detect_language
 @contextmanager
 def test_client_context():
     with (
-        patch("app.server.processed_store.load"),
         patch("app.server.init_db"),
         patch("app.server.cleanup_stale_pending_states", return_value=0),
         patch("app.server.is_rate_limited", return_value=False),
@@ -198,12 +197,33 @@ class WebhookSignatureTests(unittest.TestCase):
 # is_safe_url
 # ──────────────────────────────────────────────────────────────────────────────
 
+def _resolves_to(address):
+    family = 10 if ":" in address else 2
+    return patch("app.services.whatsapp_utils.socket.getaddrinfo", return_value=[(family, 1, 6, "", (address, 80))])
+
+
 class SafeUrlTests(unittest.TestCase):
     def test_public_https_allowed(self):
-        self.assertTrue(is_safe_url("https://example.com/audio.ogg"))
+        with _resolves_to("93.184.215.14"):
+            self.assertTrue(is_safe_url("https://example.com/audio.ogg"))
 
     def test_public_http_allowed(self):
-        self.assertTrue(is_safe_url("http://cdn.example.com/file.ogg"))
+        with _resolves_to("93.184.215.14"):
+            self.assertTrue(is_safe_url("http://cdn.example.com/file.ogg"))
+
+    def test_hostname_resolving_to_private_address_blocked(self):
+        for address in ("127.0.0.1", "169.254.169.254", "10.1.2.3", "::1", "fd00::1"):
+            with self.subTest(address=address), _resolves_to(address):
+                self.assertFalse(is_safe_url("http://innocent-looking.example/"))
+
+    def test_unresolvable_host_blocked(self):
+        with patch("app.services.whatsapp_utils.socket.getaddrinfo", side_effect=OSError("NXDOMAIN")):
+            self.assertFalse(is_safe_url("http://does-not-exist.example/"))
+
+    def test_numeric_encodings_of_loopback_blocked(self):
+        for url in ("http://2130706433/", "http://0x7f.0.0.1/", "http://[::ffff:127.0.0.1]/", "http://0/", "http://100.64.0.1/"):
+            with self.subTest(url=url):
+                self.assertFalse(is_safe_url(url))
 
     def test_localhost_blocked(self):
         self.assertFalse(is_safe_url("http://localhost:8000/evil"))
@@ -231,7 +251,7 @@ class SafeUrlTests(unittest.TestCase):
         self.assertFalse(is_safe_url("http://[::1]/evil"))
 
     def test_ipv6_all_interfaces_blocked(self):
-        # :: maps to 0.0.0.0 equivalent — must be blocked
+        # :: maps to 0.0.0.0 equivalent - must be blocked
         self.assertFalse(is_safe_url("http://[::]/evil"))
 
     def test_ftp_scheme_blocked(self):
@@ -307,17 +327,24 @@ class PendingEventEdgeCaseTests(unittest.TestCase):
         self.assertIn("மீண்டும்", result["ai_reply"])  # Tamil edit reply
         self.assertNotIn("u1", pending_confirmation_store.data)
 
-    def test_cancel_without_pending_returns_missing_reply(self):
+    @patch("app.services.message_processor.query_store_last_language", return_value="english")
+    def test_cancel_without_pending_returns_missing_reply(self, _lang):
         result = cancel_pending_event("u_no_pending")
         self.assertEqual(result["language"], "english")
         self.assertIn("pending", result["ai_reply"].lower())
 
-    def test_confirm_without_pending_returns_missing_reply(self):
+    @patch("app.services.message_processor.query_store_last_language", return_value="english")
+    def test_confirm_without_pending_returns_missing_reply(self, _lang):
         result = confirm_pending_event("u_no_pending")
         self.assertEqual(result["language"], "english")
         self.assertIn("pending", result["ai_reply"].lower())
 
-    @patch("app.services.message_processor.save_event")
+    @patch("app.services.message_processor.query_store_last_language", return_value=None)
+    def test_missing_reply_defaults_to_tamil_for_unknown_store(self, _lang):
+        result = confirm_pending_event("u_new_store")
+        self.assertEqual(result["language"], "tamil")
+
+    @patch("app.storage.state_store.save_event")
     def test_confirm_compound_saves_all_events(self, mock_save):
         pending_confirmation_store.data["u2"] = {
             "raw_content": "rice came and sugar sold",
@@ -334,9 +361,9 @@ class PendingEventEdgeCaseTests(unittest.TestCase):
         self.assertEqual(mock_save.call_count, 2)
         self.assertNotIn("u2", pending_confirmation_store.data)
         self.assertTrue(result["trigger_low_stock_scan"])
-        self.assertTrue(result["trigger_working_capital_offer"])  # restock in compound
+        self.assertFalse(result["trigger_working_capital_offer"])  # loan feature off by default
 
-    @patch("app.services.message_processor.save_event")
+    @patch("app.storage.state_store.save_event")
     def test_confirm_compound_sale_only_triggers_low_stock_not_working_capital(self, mock_save):
         pending_confirmation_store.data["u3"] = {
             "raw_content": "sugar sold and biscuit sold",
@@ -375,20 +402,20 @@ class ProcessMessageEdgeCaseTests(unittest.TestCase):
 
     @patch("app.services.message_processor.understand_message")
     @patch("app.services.message_processor.groq_client", None)
-    def test_no_groq_client_returns_unknown_with_fallback(self, mock_understand):
+    def test_no_groq_client_returns_honest_outage_reply(self, mock_understand):
         mock_understand.return_value = MessageUnderstanding("english", None, "rice added 10 kg")
         result = process_business_message("rice added 10 kg", "user-x")
-        # classify fails → event_type = unknown → fallback reply from hardcoded dict
-        self.assertEqual(result["event_type"], "unknown")
-        self.assertIn("ai_reply", result)
+        # No client is an outage, not an "unknown" message.
+        self.assertEqual(result["event_type"], "llm_unavailable")
+        self.assertIn("not saved", result["ai_reply"])
 
     @patch("app.services.message_processor.understand_message")
     @patch("app.services.message_processor.groq_client")
-    def test_groq_classify_fails_returns_unknown(self, mock_groq, mock_understand):
+    def test_groq_classify_fails_returns_outage_reply(self, mock_groq, mock_understand):
         mock_understand.return_value = MessageUnderstanding("english", None, "rice added 10 kg")
         mock_groq.chat.completions.create.side_effect = Exception("Groq timeout")
         result = process_business_message("rice added 10 kg", "user-x")
-        self.assertEqual(result["event_type"], "unknown")
+        self.assertEqual(result["event_type"], "llm_unavailable")
 
     @patch("app.services.message_processor.understand_message")
     @patch("app.services.message_processor.groq_client")
@@ -397,7 +424,7 @@ class ProcessMessageEdgeCaseTests(unittest.TestCase):
         mock_understand.return_value = MessageUnderstanding("english", None, "rice sold 5 kg")
         mock_groq.chat.completions.create.side_effect = [
             _groq_response("sale"),              # classify succeeds
-            Exception("JSON parse error"),        # extract fails
+            _groq_response("not json at all"),   # extract answers, but unusably
         ]
         result = process_business_message("rice sold 5 kg", "user-x")
         # With the fix, event_type should remain "sale" (classified), not "unknown"
@@ -407,11 +434,11 @@ class ProcessMessageEdgeCaseTests(unittest.TestCase):
     def test_empty_text_returns_unknown(self, mock_understand):
         mock_understand.return_value = MessageUnderstanding("english", None, "")
         # Empty cleaned_message skips Groq in understand_message but not here.
-        # process_business_message doesn't short-circuit on empty — it calls Groq.
-        # With groq_client = None, classify fails → unknown.
+        # process_business_message doesn't short-circuit on empty - it calls Groq.
+        # With groq_client = None the LLM is unavailable: honest outage reply.
         with patch("app.services.message_processor.groq_client", None):
             result = process_business_message("", "user-x")
-        self.assertEqual(result["event_type"], "unknown")
+        self.assertEqual(result["event_type"], "llm_unavailable")
 
     @patch("app.services.message_processor.understand_message")
     @patch("app.services.message_processor.groq_client")
@@ -558,7 +585,7 @@ class BuildConfirmationTextTests(unittest.TestCase):
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# build_low_stock_alert_text — days hint localization
+# build_low_stock_alert_text - days hint localization
 # ──────────────────────────────────────────────────────────────────────────────
 
 class LowStockAlertTextTests(unittest.TestCase):
@@ -770,30 +797,27 @@ class AudioPipelineTests(unittest.TestCase):
              patch("app.server.verify_webhook_signature", return_value=True), \
              patch("app.server.processed_store.reserve", return_value=True), \
              patch("app.server.processed_store.mark_processed") as mock_mark, \
-             patch("app.server.download_whatsapp_audio", new=AsyncMock(return_value="/tmp/fake.ogg")), \
-             patch("app.server.transcribe_audio_sarvam", new=AsyncMock(return_value=None)), \
-             patch("app.server.cleanup_audio") as mock_cleanup, \
+             patch("app.server.download_whatsapp_audio", new=AsyncMock(return_value=b"OggS-fake")), \
+             patch("app.server.transcribe_audio_sarvam", new=AsyncMock(return_value=None)) as mock_stt, \
              patch("app.server.send_whatsapp_message", new=AsyncMock()) as mock_send:
             resp = client.post("/webhook", json=payload)
         self.assertEqual(resp.status_code, 200)
-        mock_cleanup.assert_called_once_with("/tmp/fake.ogg")
+        mock_stt.assert_awaited_once_with(b"OggS-fake")
         mock_send.assert_awaited_once()
         mock_mark.assert_called_once_with("wamid-audio2")
 
-    def test_audio_cleanup_called_even_on_transcription_exception(self):
-        """cleanup_audio must run even if transcription raises."""
+    def test_transcription_exception_still_replies_and_returns_200(self):
+        """A crash inside STT must still reply to the owner and return 200."""
         payload = self._audio_payload(message_id="wamid-audio3")
         with test_client_context() as client, \
              patch("app.server.verify_webhook_signature", return_value=True), \
              patch("app.server.processed_store.reserve", return_value=True), \
              patch("app.server.processed_store.mark_processed"), \
-             patch("app.server.download_whatsapp_audio", new=AsyncMock(return_value="/tmp/fake.ogg")), \
+             patch("app.server.download_whatsapp_audio", new=AsyncMock(return_value=b"OggS-fake")), \
              patch("app.server.transcribe_audio_sarvam", new=AsyncMock(side_effect=Exception("STT crash"))), \
-             patch("app.server.cleanup_audio") as mock_cleanup, \
-             patch("app.server.send_whatsapp_message", new=AsyncMock()):
+             patch("app.server.send_whatsapp_message", new=AsyncMock()) as mock_send:
             resp = client.post("/webhook", json=payload)
-        # cleanup must still run
-        mock_cleanup.assert_called_once_with("/tmp/fake.ogg")
+        mock_send.assert_awaited_once()
         self.assertEqual(resp.status_code, 200)
 
 
@@ -803,7 +827,7 @@ class AudioPipelineTests(unittest.TestCase):
 
 class MalformedWebhookTests(unittest.TestCase):
     def test_status_update_payload_returns_200(self):
-        """WhatsApp sends delivery/read status updates — must be ignored gracefully."""
+        """WhatsApp sends delivery/read status updates - must be ignored gracefully."""
         status_payload = {
             "entry": [{"changes": [{"value": {"statuses": [{"id": "wamid-status", "status": "delivered"}]}}]}]
         }
@@ -844,7 +868,7 @@ class MalformedWebhookTests(unittest.TestCase):
 
     def test_test_endpoint_rejects_missing_from_number(self):
         with test_client_context() as client, \
-             patch("app.server.TEST_API_KEY", "test-key"):
+             patch("app.server.TEST_API_KEY", "test-key"), patch("app.server.ENABLE_TEST_ENDPOINT", True):
             resp = client.post(
                 "/test",
                 json={"message": "rice 10 kg"},
@@ -854,7 +878,7 @@ class MalformedWebhookTests(unittest.TestCase):
 
     def test_test_endpoint_rejects_invalid_phone_number(self):
         with test_client_context() as client, \
-             patch("app.server.TEST_API_KEY", "test-key"):
+             patch("app.server.TEST_API_KEY", "test-key"), patch("app.server.ENABLE_TEST_ENDPOINT", True):
             resp = client.post(
                 "/test",
                 json={"message": "rice 10 kg", "from_number": "not-a-phone"},
@@ -864,7 +888,7 @@ class MalformedWebhookTests(unittest.TestCase):
 
     def test_test_endpoint_rejects_wrong_api_key(self):
         with test_client_context() as client, \
-             patch("app.server.TEST_API_KEY", "real-key"):
+             patch("app.server.TEST_API_KEY", "real-key"), patch("app.server.ENABLE_TEST_ENDPOINT", True):
             resp = client.post(
                 "/test",
                 json={"message": "rice 10 kg", "from_number": "919999999999"},

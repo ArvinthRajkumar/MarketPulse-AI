@@ -10,23 +10,26 @@ from app.server import app
 
 @contextmanager
 def test_client_context():
-    with patch("app.server.processed_store.load"), patch("app.server.init_db"), patch("app.server.cleanup_stale_pending_states", return_value=0), patch("app.server.is_rate_limited", return_value=False), patch("app.server.query_store_last_language", return_value=None):
+    with patch("app.server.init_db"), patch("app.server.cleanup_stale_pending_states", return_value=0), patch("app.server.is_rate_limited", return_value=False), patch("app.server.query_store_last_language", return_value=None):
         with TestClient(app) as client:
             yield client
 
 
 class ServerTests(unittest.TestCase):
+    _LLM_OK = {"configured": ["m1"], "available": ["m1"], "unavailable": [], "error": None, "cached": True}
+
     def test_health_endpoint_returns_ok_when_db_reachable(self):
-        with test_client_context() as client, patch("app.server.ping_db", return_value=True):
+        with test_client_context() as client, patch("app.server.ping_db", return_value=True),              patch("app.server.llm.model_health", return_value=self._LLM_OK):
             response = client.get("/health")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"status": "ok", "db": True})
+        self.assertEqual(response.json(), {"status": "ok", "db": True, "llm": self._LLM_OK})
 
     def test_health_endpoint_returns_degraded_when_db_unreachable(self):
-        with test_client_context() as client, patch("app.server.ping_db", return_value=False):
+        with test_client_context() as client, patch("app.server.ping_db", return_value=False),              patch("app.server.llm.model_health", return_value=self._LLM_OK):
             response = client.get("/health")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"status": "degraded", "db": False})
+        self.assertEqual(response.json()["status"], "degraded")
+        self.assertFalse(response.json()["db"])
 
     def test_webhook_verification_succeeds_with_valid_token(self):
         with test_client_context() as client:
@@ -119,6 +122,7 @@ class ServerTests(unittest.TestCase):
             patch("app.server.verify_webhook_signature", return_value=True), \
             patch("app.server.processed_store.reserve", return_value=True), \
             patch("app.server.processed_store.mark_processed") as mock_mark, \
+            patch("app.server.LOAN_FEATURE_ENABLED", True), \
             patch("app.server.handle_loan_offer_button", new=AsyncMock(return_value={"ai_reply": "Loan noted.", "language": "english"})) as mock_handler, \
             patch("app.server.send_whatsapp_message", new=AsyncMock()) as mock_send:
             response = client.post("/webhook", json=payload)
@@ -133,6 +137,7 @@ class ServerTests(unittest.TestCase):
             patch("app.server.verify_webhook_signature", return_value=True), \
             patch("app.server.processed_store.reserve", return_value=True), \
             patch("app.server.processed_store.mark_processed") as mock_mark, \
+            patch("app.server.LOAN_FEATURE_ENABLED", True), \
             patch("app.server.handle_working_capital_button", new=AsyncMock(return_value={"ai_reply": "You are on the waitlist.", "language": "english"})) as mock_handler, \
             patch("app.server.send_whatsapp_message", new=AsyncMock()) as mock_send:
             response = client.post("/webhook", json=payload)
@@ -140,6 +145,21 @@ class ServerTests(unittest.TestCase):
         mock_handler.assert_awaited_once_with("919999999999", "working_capital:check_eligibility")
         mock_send.assert_awaited_once_with("919999999999", "You are on the waitlist.")
         mock_mark.assert_called_once_with("wamid-wc")
+
+    def test_loan_buttons_are_ignored_when_loan_feature_is_off(self):
+        for button_id in ("loan_offer:get:rice", "working_capital:check_eligibility"):
+            payload = {"entry": [{"changes": [{"value": {"messages": [{"id": f"wamid-{button_id}", "from": "919999999999", "timestamp": str(int(datetime.now(timezone.utc).timestamp())), "type": "interactive", "interactive": {"button_reply": {"id": button_id}}}]}}]}]}
+            with self.subTest(button_id=button_id), test_client_context() as client, \
+                patch("app.server.verify_webhook_signature", return_value=True), \
+                patch("app.server.processed_store.reserve", return_value=True), \
+                patch("app.server.processed_store.mark_processed"), \
+                patch("app.server.handle_loan_offer_button", new=AsyncMock()) as mock_loan, \
+                patch("app.server.handle_working_capital_button", new=AsyncMock()) as mock_wc, \
+                patch("app.server.send_whatsapp_message", new=AsyncMock()) as mock_send:
+                client.post("/webhook", json=payload)
+            mock_loan.assert_not_awaited()
+            mock_wc.assert_not_awaited()
+            self.assertNotIn("loan", mock_send.await_args.args[1].lower())
 
     def test_receive_duplicate_message_is_deduplicated(self):
         payload = {"entry": [{"changes": [{"value": {"messages": [{"id": "wamid-3", "from": "919999999999", "timestamp": str(int(datetime.now(timezone.utc).timestamp())), "type": "text", "text": {"body": "Rice added"}}]}}]}]}

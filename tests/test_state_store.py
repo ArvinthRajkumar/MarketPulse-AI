@@ -56,7 +56,7 @@ class ProcessedMessageStoreTests(unittest.TestCase):
         self.assertTrue(store.reserve("wamid-1"))
         self.assertFalse(store.reserve("wamid-1"))
         store.mark_processed("wamid-1")
-        self.assertIn("wamid-1", store.id_set)
+        self.assertIn("wamid-1", store.processed)
         self.assertNotIn("wamid-1", store.inflight)
         self.assertFalse(store.reserve("wamid-1"))
 
@@ -66,8 +66,15 @@ class ProcessedMessageStoreTests(unittest.TestCase):
         store.mark_processed("wamid-1")
         store.reserve("wamid-2")
         store.mark_processed("wamid-2")
-        self.assertEqual(store.ids, ["wamid-1", "wamid-2"])
-        self.assertEqual(store.id_set, {"wamid-1", "wamid-2"})
+        self.assertEqual(list(store.processed), ["wamid-1", "wamid-2"])
+
+    def test_memory_store_evicts_oldest_beyond_max_items(self):
+        store = ProcessedMessageStore(max_items=2, use_database=False)
+        for message_id in ("a", "b", "c"):
+            store.reserve(message_id)
+            store.mark_processed(message_id)
+        self.assertEqual(list(store.processed), ["b", "c"])
+        self.assertTrue(store.reserve("a"))
 
     @patch("app.storage.state_store.release_processed_message")
     @patch("app.storage.state_store.mark_processed_message")

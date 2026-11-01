@@ -55,7 +55,7 @@ END $$;
 -- STEP 2: Create the stores table (Phase 1).
 --
 -- store_id = whatsapp_number (phone number) for Phase 1.
--- No FK constraints back from events/inventory_state/udhaar intentionally —
+-- No FK constraints back from events/inventory_state/udhaar intentionally -
 -- this avoids breaking existing rows and keeps Phase 1 simple.
 -- ─────────────────────────────────────────────────────────────────────────────
 

@@ -1,7 +1,14 @@
-import httpx
+import os
 
-BASE_URL = "http://localhost:8000"
+import httpx
+from dotenv import load_dotenv
+
+load_dotenv()
+
+BASE_URL = os.getenv("DEMO_BASE_URL", "http://localhost:8000")
 PHONE = "919999999999"
+# /test rejects every request without this header.
+HEADERS = {"X-API-Key": os.getenv("TEST_API_KEY", "")}
 
 
 def format_box(lines: list[str]) -> str:
@@ -16,6 +23,7 @@ def send_message(text: str) -> dict:
     resp = httpx.post(
         f"{BASE_URL}/test",
         json={"message": text, "from_number": PHONE},
+        headers=HEADERS,
         timeout=30,
     )
     resp.raise_for_status()
@@ -26,6 +34,7 @@ def send_audio(audio_url: str) -> dict:
     resp = httpx.post(
         f"{BASE_URL}/test",
         json={"audio_url": audio_url, "from_number": PHONE},
+        headers=HEADERS,
         timeout=60,
     )
     resp.raise_for_status()
@@ -115,7 +124,7 @@ def display_result(data: dict):
 def main():
     print()
     print("  ╔══════════════════════════════════════╗")
-    print("  ║     MarketPulse AI — Demo Terminal   ║")
+    print("  ║     MarketPulse AI - Demo Terminal   ║")
     print("  ║  Type messages like a Kirana owner    ║")
     print("  ║  voice:<url> to test voice notes      ║")
     print("  ║  Type 'quit' to exit                  ║")

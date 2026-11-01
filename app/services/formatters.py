@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from app.core.config import INDIA_TZ, LOAN_WAITLIST_URL, RESTOCK_LOAN_AMOUNT, WORKING_CAPITAL_LOAN_AMOUNT
 from app.catalog.item_normalizer import get_display_name, normalize_item
+from app.storage.database import restocked_qty
 
 
 def get_clarification_question(clarification: dict, language: str) -> str:
@@ -14,6 +15,46 @@ def get_clarification_question(clarification: dict, language: str) -> str:
     if language == "kannada":
         return clarification.get("question_kannada") or clarification.get("question_english", clarification["question_hindi"])
     return clarification.get("question_english", clarification["question_hindi"])
+
+
+_GREETING_REPLIES = {
+    "tamil": "வணக்கம் அண்ணா! நான் உங்க கடை சரக்கு உதவியாளர். வந்த சரக்கு, விற்பனை, கடன் விவரம் எல்லாம் மெசேஜ் அல்லது வாய்ஸ்ல அனுப்புங்க. ஸ்டாக் என்ன இருக்குன்னும் கேட்கலாம். உதாரணம்: 'அரிசி 10 கிலோ வந்துச்சு'",
+    "hindi": "नमस्ते भाई! मैं आपकी दुकान का स्टॉक सहायक हूँ। आया माल, बिक्री, उधार सब मैसेज या वॉइस में भेजो। स्टॉक भी पूछ सकते हो। उदाहरण: 'चावल 10 किलो आया'",
+    "telugu": "నమస్కారం అన్నా! నేను మీ షాప్ స్టాక్ సహాయకుడిని. వచ్చిన సరుకు, అమ్మకాలు, అప్పు వివరాలు మెసేజ్ లేదా వాయిస్‌లో పంపండి. స్టాక్ కూడా అడగవచ్చు. ఉదాహరణ: 'బియ్యం 10 కిలో వచ్చింది'",
+    "kannada": "ನಮಸ್ಕಾರ ಅಣ್ಣ! ನಾನು ನಿಮ್ಮ ಅಂಗಡಿಯ ಸ್ಟಾಕ್ ಸಹಾಯಕ. ಬಂದ ಸರಕು, ಮಾರಾಟ, ಸಾಲದ ವಿವರ ಮೆಸೇಜ್ ಅಥವಾ ವಾಯ್ಸ್‌ನಲ್ಲಿ ಕಳಿಸಿ. ಸ್ಟಾಕ್ ಕೂಡ ಕೇಳಬಹುದು. ಉದಾಹರಣೆ: 'ಅಕ್ಕಿ 10 ಕಿಲೋ ಬಂತು'",
+    "english": "Hello! I'm MarketPulse AI, your shop stock assistant. Send me stock that arrived, sales, or credit (udhaar) by text or voice. You can also ask what's in stock. Example: 'rice 10 kg arrived'",
+}
+
+# Never acknowledges or implies a save: only a confirmed write may do that.
+_UNKNOWN_REPLIES = {
+    "tamil": "மன்னிக்கவும், இந்த கோரிக்கையை என்னால் புரிந்துகொள்ள முடியவில்லை. இப்படி அனுப்புங்க: 'அரிசி 10 கிலோ வந்துச்சு' அல்லது 'ரவி 200 ரூபாய் கடன் வாங்கினார்'",
+    "hindi": "माफ़ करें, यह समझ नहीं आया। ऐसे भेजो: 'चावल 10 किलो आया' या 'रवि ने 200 रुपये उधार लिया'",
+    "telugu": "క్షమించండి, ఇది అర్థం కాలేదు. ఇలా పంపండి: 'బియ్యం 10 కిలో వచ్చింది' లేదా 'రవి 200 రూపాయలు అప్పు తీసుకున్నాడు'",
+    "kannada": "ಕ್ಷಮಿಸಿ, ಇದು ಅರ್ಥವಾಗಲಿಲ್ಲ. ಹೀಗೆ ಕಳಿಸಿ: 'ಅಕ್ಕಿ 10 ಕಿಲೋ ಬಂತು' ಅಥವಾ 'ರವಿ 200 ರೂಪಾಯಿ ಸಾಲ ತೆಗೆದುಕೊಂಡರು'",
+    "english": "Sorry, I didn't understand that. Try something like: 'rice 10 kg arrived' or 'Ravi took 200 rupees on credit'",
+}
+
+
+# Every configured LLM failed. Says plainly that nothing was saved.
+_ASSISTANT_TROUBLE_REPLIES = {
+    "tamil": "மன்னிக்கவும், உதவியாளருக்கு இப்போது சிக்கல் உள்ளது. உங்கள் மெசேஜ் சேமிக்கப்படவில்லை. சற்று நேரம் கழித்து மீண்டும் அனுப்புங்க.",
+    "hindi": "माफ़ करें, सहायक में अभी दिक्कत है। आपका मैसेज सेव नहीं हुआ। थोड़ी देर बाद फिर भेजें।",
+    "telugu": "క్షమించండి, సహాయకుడికి ఇప్పుడు సమస్య ఉంది. మీ మెసేజ్ సేవ్ కాలేదు. కాసేపు తర్వాత మళ్ళీ పంపండి.",
+    "kannada": "ಕ್ಷಮಿಸಿ, ಸಹಾಯಕನಿಗೆ ಈಗ ತೊಂದರೆ ಇದೆ. ನಿಮ್ಮ ಮೆಸೇಜ್ ಸೇವ್ ಆಗಿಲ್ಲ. ಸ್ವಲ್ಪ ಸಮಯದ ನಂತರ ಮತ್ತೆ ಕಳಿಸಿ.",
+    "english": "Sorry, the assistant is having trouble right now. Your message was not saved. Please try again in a few minutes.",
+}
+
+
+def build_assistant_trouble_reply(language: str) -> str:
+    return _ASSISTANT_TROUBLE_REPLIES.get(language, _ASSISTANT_TROUBLE_REPLIES["english"])
+
+
+def build_greeting_reply(language: str) -> str:
+    return _GREETING_REPLIES.get(language, _GREETING_REPLIES["english"])
+
+
+def build_unknown_reply(language: str) -> str:
+    return _UNKNOWN_REPLIES.get(language, _UNKNOWN_REPLIES["english"])
 
 
 def build_resolution_reply(item_id: str, language: str) -> str:
@@ -32,8 +73,47 @@ def build_resolution_reply(item_id: str, language: str) -> str:
 def _format_qty(qty, unit) -> str:
     if qty is None:
         return "?"
-    qty_str = f"{qty:g}" if isinstance(qty, float) else str(qty)
+    qty_str = _format_number(qty)
     return f"{qty_str} {unit}" if unit else qty_str
+
+
+def _format_number(value) -> str:
+    try:
+        return f"{float(value):g}"
+    except (TypeError, ValueError):
+        return str(value)
+
+
+# Unit names in each language's own script. The extraction LLM always returns
+# English units; unknown units are shown as given.
+_UNIT_NAMES = {
+    "kg": {"tamil": "கிலோ", "hindi": "किलो", "telugu": "కిలో", "kannada": "ಕಿಲೋ"},
+    "g": {"tamil": "கிராம்", "hindi": "ग्राम", "telugu": "గ్రాము", "kannada": "ಗ್ರಾಂ"},
+    "litre": {"tamil": "லிட்டர்", "hindi": "लीटर", "telugu": "లీటర్", "kannada": "ಲೀಟರ್"},
+    "ml": {"tamil": "மி.லி", "hindi": "मि.ली.", "telugu": "మి.లీ", "kannada": "ಮಿ.ಲೀ"},
+    "pkt": {"tamil": "பாக்கெட்", "hindi": "पैकेट", "telugu": "ప్యాకెట్", "kannada": "ಪ್ಯಾಕೆಟ್"},
+    "pcs": {"tamil": "பீஸ்", "hindi": "पीस", "telugu": "పీస్", "kannada": "ಪೀಸ್"},
+    "bag": {"tamil": "மூட்டை", "hindi": "बोरी", "telugu": "బస్తా", "kannada": "ಚೀಲ"},
+    "box": {"tamil": "பெட்டி", "hindi": "डिब्बा", "telugu": "బాక్స్", "kannada": "ಬಾಕ್ಸ್"},
+    "bottle": {"tamil": "பாட்டில்", "hindi": "बोतल", "telugu": "సీసా", "kannada": "ಬಾಟಲ್"},
+    "dozen": {"tamil": "டஜன்", "hindi": "दर्जन", "telugu": "డజను", "kannada": "ಡಜನ್"},
+}
+_UNIT_ALIASES = {
+    "kgs": "kg", "kilo": "kg", "kilos": "kg", "kilogram": "kg", "kilograms": "kg",
+    "gm": "g", "gms": "g", "gram": "g", "grams": "g",
+    "l": "litre", "ltr": "litre", "liter": "litre", "liters": "litre", "litres": "litre",
+    "packet": "pkt", "packets": "pkt", "pack": "pkt", "pkts": "pkt",
+    "pc": "pcs", "piece": "pcs", "pieces": "pcs",
+    "bags": "bag", "sack": "bag", "boxes": "box", "bottles": "bottle", "dozens": "dozen",
+}
+
+
+def _unit_name(unit: str | None, language: str) -> str | None:
+    if not unit:
+        return unit
+    key = unit.strip().lower()
+    key = _UNIT_ALIASES.get(key, key)
+    return _UNIT_NAMES.get(key, {}).get(language, unit)
 
 
 def inventory_status_emoji(status: str) -> str:
@@ -154,7 +234,9 @@ def format_udhaar_response(records: list[dict], language: str) -> str:
     return "\n".join(lines)
 
 
-def build_confirmation_text(*, event_type: str, extracted_data: dict, language: str) -> str:
+def build_confirmation_text(*, event_type: str, extracted_data: dict, language: str, stock_levels: dict | None = None) -> str:
+    """stock_levels ({item_id: {"estimated_qty", "qty_unit"}}) turns restock
+    lines into the resulting total: "- Rice: 5 + 20 = 25 kg"."""
     headers = {
         "tamil": "இதை சேமிக்க முன்னாடி உறுதி செய்யுங்க:",
         "hindi": "सेव करने से पहले पुष्टि करें:",
@@ -177,7 +259,6 @@ def build_confirmation_text(*, event_type: str, extracted_data: dict, language: 
     type_prefixes = {"tamil": "வகை", "hindi": "प्रकार", "telugu": "రకం", "kannada": "ವಿಧ", "english": "Type"}
     party_labels = {"tamil": "பெயர்", "hindi": "पार्टी", "telugu": "పార్టీ", "kannada": "ಹೆಸರು", "english": "Party"}
     amount_labels = {"tamil": "தொகை", "hindi": "राशि", "telugu": "మొత్తం", "kannada": "ಮೊತ್ತ", "english": "Amount"}
-    price_labels = {"tamil": "புதிய விலை", "hindi": "नई कीमत", "telugu": "కొత్త ధర", "kannada": "ಹೊಸ ಬೆಲೆ", "english": "New price"}
 
     label = event_labels.get(event_type, event_labels["unknown"])
     type_label = label.get(language, label["default"])
@@ -188,11 +269,24 @@ def build_confirmation_text(*, event_type: str, extracted_data: dict, language: 
     for item in items:
         item_id = item.get("canonical_id") or item.get("item_normalised") or item.get("name") or "Item"
         name = get_display_name(item_id, language)
-        qty = _format_qty(item.get("quantity", item.get("qty")), item.get("unit"))
+        quantity, unit = item.get("quantity", item.get("qty")), item.get("unit")
+        line = f"- {name}: {_format_qty(quantity, _unit_name(unit, language))}"
+        current = (stock_levels or {}).get(item_id) if event_type == "restock" else None
+        if current and current.get("estimated_qty") is not None and quantity is not None:
+            try:
+                arrived = float(quantity)
+            except (TypeError, ValueError):
+                arrived = None
+            if arrived is not None and arrived >= 0:
+                previous_unit = current.get("qty_unit")
+                total = restocked_qty(float(current["estimated_qty"]), previous_unit, arrived, unit)
+                if total != arrived:
+                    shown_unit = _unit_name(unit or previous_unit, language)
+                    sum_text = f"{_format_number(current['estimated_qty'])} + {_format_number(arrived)} = {_format_number(total)}"
+                    line = f"- {name}: {sum_text} {shown_unit}" if shown_unit else f"- {name}: {sum_text}"
         price = item.get("price")
-        line = f"- {name}: {qty}"
         if price not in (None, ""):
-            line += f" {'விலையில்' if language == 'tamil' else 'at Rs'} {price}" if language == "tamil" else f" at Rs {price}"
+            line += f" விலையில் {price}" if language == "tamil" else f" at Rs {price}"
         lines.append(line)
 
     party_name = extracted_data.get("party_name") or extracted_data.get("customer_name")
@@ -206,13 +300,65 @@ def build_confirmation_text(*, event_type: str, extracted_data: dict, language: 
     return "\n".join(lines)
 
 
-def build_compound_confirmation_text(*, events: list[dict], language: str) -> str:
+_RETRY_ITEM_EXAMPLE = {
+    "tamil": "'ஆட்டா 10 பொதி வந்துச்சு' மாதிரி",
+    "hindi": "'आटा 10 पैकेट आया' जैसे",
+    "telugu": "'ఆటా 10 ప్యాకెట్లు వచ్చింది' లాగా",
+    "kannada": "'ಹಿಟ್ಟು 10 ಪ್ಯಾಕೆಟ್ ಬಂತು' ಹಾಗೆ",
+    "english": "'restock 10 bags atta'",
+}
+
+_RETRY_UDHAAR_EXAMPLE = {
+    "tamil": "'ரவி 200 ரூபாய் கடன் வாங்கினார்' மாதிரி",
+    "hindi": "'रवि ने 200 रुपये उधार लिया' जैसे",
+    "telugu": "'రవి 200 రూపాయలు అప్పు తీసుకున్నాడు' లాగా",
+    "kannada": "'ರವಿ 200 ರೂಪಾಯಿ ಸಾಲ ತೆಗೆದುಕೊಂಡರು' ಹಾಗೆ",
+    "english": "'Ravi took 200 rupees on credit'",
+}
+
+_RETRY_MISSING_UDHAAR = {
+    "tamil": "பெயரும் தொகையும்",
+    "hindi": "नाम और राशि",
+    "telugu": "పేరు మరియు మొత్తం",
+    "kannada": "ಹೆಸರು ಮತ್ತು ಮೊತ್ತ",
+    "english": "the customer name and amount",
+}
+
+_RETRY_MISSING_ITEM = {
+    "tamil": "பொருளும் அளவும்",
+    "hindi": "आइटम और मात्रा",
+    "telugu": "వస్తువు మరియు పరిమాణం",
+    "kannada": "ವಸ್ತು ಮತ್ತು ಪ್ರಮಾಣ",
+    "english": "the item and quantity",
+}
+
+
+def build_extraction_retry_reply(event_type: str, language: str) -> str:
+    """Ask the owner to resend with clearer details instead of showing a Confirm
+    button built from empty extracted_data, which would silently save a no-op
+    event (event row written, but no inventory/udhaar state actually changes)."""
+    is_udhaar = event_type in {"udhaar_given", "udhaar_collected"}
+    example_map = _RETRY_UDHAAR_EXAMPLE if is_udhaar else _RETRY_ITEM_EXAMPLE
+    missing_map = _RETRY_MISSING_UDHAAR if is_udhaar else _RETRY_MISSING_ITEM
+    example = example_map.get(language, example_map["english"])
+    missing = missing_map.get(language, missing_map["english"])
+    replies = {
+        "tamil": f"அண்ணா, என்ன பதிவு பண்ணனும்னு புரிஞ்சது, ஆனா {missing} தெளிவா கிடைக்கலை. {example} தயவுசெய்து மறுபடியும் அனுப்புங்க.",
+        "hindi": f"भाई, क्या दर्ज करना है ये समझ गया, पर {missing} साफ नहीं मिली। {example} दोबारा भेजो।",
+        "telugu": f"అన్నా, ఏం నమోదు చేయాలో అర్థమైంది, కానీ {missing} స్పష్టంగా రాలేదు. {example} మళ్ళీ పంపండి.",
+        "kannada": f"ಅಣ್ಣ, ಏನು ನಮೂದಿಸಬೇಕು ಅಂತ ಅರ್ಥ ಆಯ್ತು, ಆದರೆ {missing} ಸ್ಪಷ್ಟವಾಗಿ ಸಿಗಲಿಲ್ಲ. {example} ಮತ್ತೆ ಕಳಿಸಿ.",
+        "english": f"I understood you want to log something, but couldn't catch {missing} clearly. Could you resend it like: {example}?",
+    }
+    return replies.get(language, replies["english"])
+
+
+def build_compound_confirmation_text(*, events: list[dict], language: str, stock_levels: dict | None = None) -> str:
     headers = {
-        "tamil": "இந்த இரண்டு பதிவுகளையும் சேமிக்க உறுதி செய்யுங்க:",
-        "hindi": "इन दोनों एंट्री को सेव करने से पहले पुष्टि करें:",
-        "telugu": "ఈ రెండు నమోదులను సేవ్ చేయడానికి నిర్ధారించండి:",
-        "kannada": "ಈ ಎರಡೂ ನಮೂದುಗಳನ್ನು ಉಳಿಸಲು ದೃಢೀಕರಿಸಿ:",
-        "english": "Please confirm both entries before I save them:",
+        "tamil": "இந்த பதிவுகளை சேமிக்க முன்னாடி உறுதி செய்யுங்க:",
+        "hindi": "इन एंट्री को सेव करने से पहले पुष्टि करें:",
+        "telugu": "ఈ నమోదులను సేవ్ చేయడానికి ముందు నిర్ధారించండి:",
+        "kannada": "ಈ ನಮೂದುಗಳನ್ನು ಸೇವ್ ಮಾಡುವ ಮುಂಚೆ ದೃಢೀಕರಿಸಿ:",
+        "english": "Please confirm these entries before I save them:",
     }
     lines = [headers.get(language, headers["english"])]
     for i, event in enumerate(events, 1):
@@ -221,6 +367,7 @@ def build_compound_confirmation_text(*, events: list[dict], language: str) -> st
             event_type=event.get("event_type", "unknown"),
             extracted_data=event.get("extracted_data", {}),
             language=language,
+            stock_levels=stock_levels,
         )
         entry_label = {"tamil": "பதிவு", "hindi": "एंट्री", "telugu": "నమోదు", "kannada": "ನಮೂದು", "english": "Entry"}
         lines.append(f"{entry_label.get(language, 'Entry')} {i}:")
@@ -287,7 +434,7 @@ def build_missing_confirmation_reply(language: str) -> str:
     return replies.get(language, replies["english"])
 
 
-def build_low_stock_alert_text(*, item_name: str, qty, unit: str | None, language: str, estimated_days_remaining: int | None = None) -> str:
+def build_low_stock_alert_text(*, item_name: str, qty, unit: str | None, language: str, estimated_days_remaining: int | None = None, with_loan_offer: bool = False) -> str:
     qty_text = _format_qty(qty, unit)
     _days_hints = {
         "tamil": f" இன்னும் சுமார் {estimated_days_remaining} நாளுக்கு போதும்." if estimated_days_remaining is not None else "",
@@ -298,13 +445,23 @@ def build_low_stock_alert_text(*, item_name: str, qty, unit: str | None, languag
     }
     days_hint = _days_hints.get(language, _days_hints["english"])
     replies = {
-        "tamil": f"அண்ணா, {item_name} ஸ்டாக் குறைவாக இருக்கு. மீதமுள்ள அளவு: {qty_text}.{days_hint} கீழே அழுத்தி ரீஸ்டாக்குக்கு Rs {RESTOCK_LOAN_AMOUNT:,} உடனடி கடன் பார்க்கலாம்.",
-        "hindi": f"Bhai, {item_name} low stock mein hai. Bacha hua stock {qty_text}.{days_hint} Tap karke restock ke liye Rs {RESTOCK_LOAN_AMOUNT:,} instant loan dekh lo.",
-        "telugu": f"Anna, {item_name} low stock lo undi. Migilina stock {qty_text}.{days_hint} Tap chesi restock kosam Rs {RESTOCK_LOAN_AMOUNT:,} instant loan chudandi.",
-        "kannada": f"ಅಣ್ಣ, {item_name} ಕಡಿಮೆ ಸ್ಟಾಕ್ ಇದೆ. ಉಳಿದ ಸ್ಟಾಕ್: {qty_text}.{days_hint} ರೀಸ್ಟಾಕ್‌ಗಾಗಿ Rs {RESTOCK_LOAN_AMOUNT:,} ತಕ್ಷಣ ಸಾಲ ನೋಡಿ.",
-        "english": f"You are running low on {item_name}. Remaining stock: {qty_text}.{days_hint} Tap below to get a Rs {RESTOCK_LOAN_AMOUNT:,} instant loan to restock.",
+        "tamil": f"அண்ணா, {item_name} ஸ்டாக் குறைவாக இருக்கு. மீதமுள்ள அளவு: {qty_text}.{days_hint}",
+        "hindi": f"भाई, {item_name} का स्टॉक कम है। बचा हुआ स्टॉक: {qty_text}।{days_hint}",
+        "telugu": f"అన్నా, {item_name} స్టాక్ తక్కువగా ఉంది. మిగిలిన స్టాక్: {qty_text}.{days_hint}",
+        "kannada": f"ಅಣ್ಣ, {item_name} ಕಡಿಮೆ ಸ್ಟಾಕ್ ಇದೆ. ಉಳಿದ ಸ್ಟಾಕ್: {qty_text}.{days_hint}",
+        "english": f"You are running low on {item_name}. Remaining stock: {qty_text}.{days_hint}",
     }
-    return replies.get(language, replies["english"])
+    text = replies.get(language, replies["english"])
+    if not with_loan_offer:
+        return text
+    loan_offers = {
+        "tamil": f" கீழே அழுத்தி ரீஸ்டாக்குக்கு Rs {RESTOCK_LOAN_AMOUNT:,} கடன் விவரம் பார்க்கலாம்.",
+        "hindi": f" नीचे दबाकर रीस्टॉक के लिए Rs {RESTOCK_LOAN_AMOUNT:,} लोन की जानकारी देखें।",
+        "telugu": f" కింద నొక్కి రీస్టాక్ కోసం Rs {RESTOCK_LOAN_AMOUNT:,} లోన్ వివరాలు చూడండి.",
+        "kannada": f" ರೀಸ್ಟಾಕ್‌ಗಾಗಿ Rs {RESTOCK_LOAN_AMOUNT:,} ಸಾಲದ ವಿವರ ನೋಡಿ.",
+        "english": f" Tap below to see a Rs {RESTOCK_LOAN_AMOUNT:,} restock loan option.",
+    }
+    return text + loan_offers.get(language, loan_offers["english"])
 
 
 def build_low_stock_alert_footer(language: str) -> str:

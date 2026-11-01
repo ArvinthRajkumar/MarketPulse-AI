@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging as _logging
 
 from app.core.config import REORDER_DAYS_THRESHOLD, REORDER_RESTOCK_DAYS, logger
-from app.storage.database import query_inventory, query_item_daily_sales
+from app.storage.database import query_daily_sales, query_inventory
 
 
 def get_reorder_suggestions(store_id: str) -> list[dict]:
@@ -18,49 +18,46 @@ def get_reorder_suggestions(store_id: str) -> list[dict]:
         logger.error("forecast_service: query_inventory failed for %s: %s", store_id, exc)
         return []
 
+    candidates = [
+        row for row in items
+        if row.get("status") in ("stockout", "low_stock")
+        or (row.get("estimated_days_remaining") is not None and row["estimated_days_remaining"] <= REORDER_DAYS_THRESHOLD)
+    ]
+    if not candidates:
+        return []
+
+    # One query for every candidate's sales history (was one query per item).
+    try:
+        sales_by_item = query_daily_sales(store_id, [row["item_normalised"] for row in candidates], days_back=90)
+    except Exception as exc:
+        logger.error("forecast_service: sales query failed for %s: %s", store_id, exc)
+        sales_by_item = {}
+
     suggestions = []
-    for row in items:
+    for row in candidates:
         item_id = row["item_normalised"]
-        status = row.get("status", "unknown")
         estimated_qty = float(row.get("estimated_qty") or 0.0)
-        qty_unit = row.get("qty_unit") or ""
-        days_remaining = row.get("estimated_days_remaining")
-        avg_consumption = row.get("avg_daily_consumption")
-
-        needs_reorder = status in ("stockout", "low_stock") or (
-            days_remaining is not None and days_remaining <= REORDER_DAYS_THRESHOLD
-        )
-        if not needs_reorder:
+        expected_need, method = _compute_reorder_qty(sales_by_item.get(item_id, []), row.get("avg_daily_consumption"))
+        # Order what the next REORDER_RESTOCK_DAYS need minus what is already on
+        # the shelf; previously current stock was ignored and over-ordered.
+        reorder_qty = (expected_need or 0) - estimated_qty
+        if reorder_qty <= 0:
             continue
-
-        reorder_qty, method = _compute_reorder_qty(store_id, item_id, avg_consumption)
-        if not reorder_qty or reorder_qty <= 0:
-            continue
-
         suggestions.append(
             {
                 "item_id": item_id,
-                "qty_unit": qty_unit,
+                "qty_unit": row.get("qty_unit") or "",
                 "current_qty": estimated_qty,
-                "days_remaining": days_remaining,
+                "days_remaining": row.get("estimated_days_remaining"),
                 "reorder_qty": round(reorder_qty, 1),
                 "method": method,
             }
         )
-
     return suggestions
 
 
-def _compute_reorder_qty(
-    store_id: str, item_id: str, avg_consumption: float | None
-) -> tuple[float | None, str]:
-    """Return (reorder_qty, method). Prophet first; falls back to avg_consumption."""
-    try:
-        sales_data = query_item_daily_sales(store_id, item_id, days_back=90)
-    except Exception as exc:
-        logger.error("forecast_service: sales query failed for %s/%s: %s", store_id, item_id, exc)
-        sales_data = []
-
+def _compute_reorder_qty(sales_data: list[dict], avg_consumption: float | None) -> tuple[float | None, str]:
+    """Return (expected need over REORDER_RESTOCK_DAYS, method). Prophet first; falls back to averages."""
     if len(sales_data) >= 14:
         prophet_qty = _prophet_forecast(sales_data)
         if prophet_qty is not None:
@@ -78,12 +75,15 @@ def _compute_reorder_qty(
 
 
 def _prophet_forecast(sales_data: list[dict]) -> float | None:
-    """Run Prophet on sales_data; return total forecasted qty for REORDER_RESTOCK_DAYS ahead."""
+    """Run Prophet on sales_data; return total forecasted qty for REORDER_RESTOCK_DAYS ahead.
+
+    Prophet is not in requirements.txt, so in the deployed Lambda this returns
+    None and the average-consumption fallback is used.
+    """
     try:
         import pandas as pd
         from prophet import Prophet  # type: ignore[import]
     except ImportError:
-        logger.warning("Prophet/pandas not installed — using avg_consumption fallback")
         return None
 
     try:
@@ -94,27 +94,10 @@ def _prophet_forecast(sales_data: list[dict]) -> float | None:
         df["ds"] = pd.to_datetime(df["ds"])
         df["y"] = pd.to_numeric(df["y"], errors="coerce").fillna(0.0).clip(lower=0)
 
-        model = Prophet(
-            yearly_seasonality=False,
-            weekly_seasonality=True,
-            daily_seasonality=False,
-            uncertainty_samples=0,
-        )
+        model = Prophet(yearly_seasonality=False, weekly_seasonality=True, daily_seasonality=False, uncertainty_samples=0)
         model.fit(df)
-
-        future = model.make_future_dataframe(periods=REORDER_RESTOCK_DAYS)
-        forecast = model.predict(future)
-
-        last_ds = df["ds"].max()
-        future_rows = forecast[forecast["ds"] > last_ds]
-        total = float(future_rows["yhat"].clip(lower=0).sum())
-
-        logger.info(
-            "Prophet forecast %.1f units over %d days for item (store=%s)",
-            total,
-            REORDER_RESTOCK_DAYS,
-            "masked",
-        )
+        forecast = model.predict(model.make_future_dataframe(periods=REORDER_RESTOCK_DAYS))
+        total = float(forecast[forecast["ds"] > df["ds"].max()]["yhat"].clip(lower=0).sum())
         return total if total > 0 else None
     except Exception as exc:
         logger.error("Prophet forecast failed: %s", exc)
