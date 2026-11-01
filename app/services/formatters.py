@@ -35,6 +35,20 @@ _UNKNOWN_REPLIES = {
 }
 
 
+# Every configured LLM failed. Says plainly that nothing was saved.
+_ASSISTANT_TROUBLE_REPLIES = {
+    "tamil": "மன்னிக்கவும், உதவியாளருக்கு இப்போது சிக்கல் உள்ளது. உங்கள் மெசேஜ் சேமிக்கப்படவில்லை. சற்று நேரம் கழித்து மீண்டும் அனுப்புங்க.",
+    "hindi": "माफ़ करें, सहायक में अभी दिक्कत है। आपका मैसेज सेव नहीं हुआ। थोड़ी देर बाद फिर भेजें।",
+    "telugu": "క్షమించండి, సహాయకుడికి ఇప్పుడు సమస్య ఉంది. మీ మెసేజ్ సేవ్ కాలేదు. కాసేపు తర్వాత మళ్ళీ పంపండి.",
+    "kannada": "ಕ್ಷಮಿಸಿ, ಸಹಾಯಕನಿಗೆ ಈಗ ತೊಂದರೆ ಇದೆ. ನಿಮ್ಮ ಮೆಸೇಜ್ ಸೇವ್ ಆಗಿಲ್ಲ. ಸ್ವಲ್ಪ ಸಮಯದ ನಂತರ ಮತ್ತೆ ಕಳಿಸಿ.",
+    "english": "Sorry, the assistant is having trouble right now. Your message was not saved. Please try again in a few minutes.",
+}
+
+
+def build_assistant_trouble_reply(language: str) -> str:
+    return _ASSISTANT_TROUBLE_REPLIES.get(language, _ASSISTANT_TROUBLE_REPLIES["english"])
+
+
 def build_greeting_reply(language: str) -> str:
     return _GREETING_REPLIES.get(language, _GREETING_REPLIES["english"])
 

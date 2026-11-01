@@ -121,7 +121,7 @@ def _attempt(client, model: str, system_prompt: str, user_text: str, max_tokens:
 def complete(client, system_prompt: str, user_text: str, *, max_tokens: int, json_mode: bool = False, purpose: str = "llm") -> str:
     """Return the first non-empty completion from the model chain."""
     if client is None:
-        logger.error("LLM client unavailable (GROQ_API_KEY not set) purpose=%s", purpose)
+        logger.critical("%s purpose=%s reason=GROQ_API_KEY not set", ALL_MODELS_FAILED_TOKEN, purpose)
         raise LLMUnavailableError("Groq client unavailable")
 
     for model in GROQ_MODELS:
@@ -157,10 +157,18 @@ def complete(client, system_prompt: str, user_text: str, *, max_tokens: int, jso
     return _all_failed(purpose)
 
 
+# Stable tokens for CloudWatch metric filters (scripts/setup_alarms.sh).
+MODEL_UNAVAILABLE_TOKEN = "LLM_MODEL_UNAVAILABLE"
+ALL_MODELS_FAILED_TOKEN = "LLM_ALL_MODELS_FAILED"
+
+
 def _log_model_unavailable(model: str, purpose: str, reason: str) -> None:
-    logger.warning("LLM model unavailable model=%s purpose=%s %s", model, purpose, reason)
+    logger.critical("%s model=%s purpose=%s %s", MODEL_UNAVAILABLE_TOKEN, model, purpose, reason)
 
 
 def _all_failed(purpose: str):
-    logger.error("All LLM models failed purpose=%s models=%s", purpose, ",".join(GROQ_MODELS))
+    logger.critical(
+        "%s purpose=%s models=%s dead=%s", ALL_MODELS_FAILED_TOKEN, purpose,
+        ",".join(GROQ_MODELS) or "(none configured)", ",".join(sorted(_unavailable_models)) or "-",
+    )
     raise LLMUnavailableError(f"all models failed for {purpose}")

@@ -15,6 +15,7 @@ from app.services.formatters import (
     build_confirmation_footer,
     build_confirmation_saved_reply,
     build_confirmation_text,
+    build_assistant_trouble_reply,
     build_extraction_retry_reply,
     build_greeting_reply,
     build_missing_confirmation_reply,
@@ -308,8 +309,10 @@ def _extract_events(event_type: str, cleaned_message: str, from_number: str) -> 
             parsed = json.loads(_call_llm(EXTRACT_PROMPT.format(event_type=event_type), cleaned_message, 400, json_mode=True, purpose="extract"))
             # The classified type is authoritative; any event_type the model adds is ignored.
             raw_events = [{"event_type": event_type, "extracted_data": parsed.get("extracted_data") if isinstance(parsed, dict) else None}]
+    except llm.LLMUnavailableError:
+        raise
     except Exception as exc:
-        logger.error("Groq extract error (event_type=%s): %s", event_type, exc)
+        logger.error("Extract returned unusable output (event_type=%s): %s", event_type, exc)
         return None
 
     events = []
@@ -345,7 +348,6 @@ def _process_business_message(text: str, from_number: str, input_type: str) -> d
         response = _resolve_pending_clarification(pending, cleaned_message, from_number, reply_language, input_language)
         if response:
             return response
-        pending_store.delete(from_number)
 
     typed = cleaned_message.strip(" .!").lower()
     if typed in _TYPED_CONFIRM:
@@ -353,22 +355,36 @@ def _process_business_message(text: str, from_number: str, input_type: str) -> d
     if typed in _TYPED_EDIT:
         return cancel_pending_event(from_number)
 
-    # Any other message abandons a pending confirmation. DELETE is a no-op when
-    # there is none, so no read is needed first.
-    pending_confirmation_store.delete(from_number)
-
     # Greetings and help requests never reach the LLM. Without this, "Hello"
     # fell through to unknown and the LLM wrote "Okay, noted!", implying a save.
     greeting_lang = greeting_language(cleaned_message)
     if greeting_lang:
+        _abandon_pending(from_number, pending)
         language = understanding.reply_language_override or greeting_lang
         return _reply(from_number, text, input_type, language, build_greeting_reply(language), "greeting")
 
     try:
-        event_type = _parse_classification(_call_llm(CLASSIFY_SYSTEM_PROMPT, cleaned_message, 20, purpose="classify"))
-    except Exception as exc:
-        logger.error("Groq classify error: %s", exc)
-        event_type = "unknown"
+        return _handle_with_llm(text, cleaned_message, from_number, input_type, reply_language, input_language, pending)
+    except llm.LLMUnavailableError:
+        # Every model failed (already logged CRITICAL by llm.py). Tell the owner
+        # plainly, and write nothing: pending entries stay as they were.
+        return _reply(from_number, text, input_type, reply_language, build_assistant_trouble_reply(reply_language), "llm_unavailable")
+
+
+def _abandon_pending(from_number: str, pending: dict | None) -> None:
+    """A new message replaces any pending clarification or confirmation.
+    Only called once the message has been understood, so an LLM outage never
+    deletes the owner's unconfirmed entry. DELETE is a no-op when none exists."""
+    if pending:
+        pending_store.delete(from_number)
+    pending_confirmation_store.delete(from_number)
+
+
+def _handle_with_llm(text: str, cleaned_message: str, from_number: str, input_type: str, reply_language: str, input_language: str, pending: dict | None) -> dict:
+    event_type = _parse_classification(_call_llm(CLASSIFY_SYSTEM_PROMPT, cleaned_message, 20, purpose="classify"))
+
+    if event_type != "compound" and event_type not in CONFIRMABLE_EVENT_TYPES:
+        _abandon_pending(from_number, pending)
 
     if event_type in QUERY_EVENT_TYPES:
         return handle_query(event_type, from_number, text, reply_language, input_type)
@@ -379,6 +395,7 @@ def _process_business_message(text: str, from_number: str, input_type: str) -> d
         return _reply(from_number, text, input_type, reply_language, build_unknown_reply(reply_language), "unknown")
 
     events = _extract_events(event_type, cleaned_message, from_number)
+    _abandon_pending(from_number, pending)
     if not events:
         # Extraction failed or gave nothing usable (timeout, malformed JSON, or an
         # empty payload). A Confirm button now would save a no-op, so re-prompt.

@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from app.services.formatters import build_greeting_reply, build_unknown_reply
+from app.services.formatters import build_assistant_trouble_reply, build_greeting_reply, build_unknown_reply
 from app.services.message_processor import process_business_message
 from app.storage.state_store import pending_confirmation_store, pending_store
 from app.utils.greetings import greeting_language
@@ -121,13 +121,13 @@ class GreetingPipelineTests(unittest.TestCase):
     def test_groq_outage_never_says_noted(self, mock_groq):
         mock_groq.chat.completions.create.side_effect = RuntimeError("groq down")
         result = process_business_message("arisi vanduchu anna", "user-g5")
-        self.assertEqual(result["event_type"], "unknown")
-        self.assertEqual(result["ai_reply"], build_unknown_reply("tamil"))
+        self.assertEqual(result["event_type"], "llm_unavailable")
+        self.assertEqual(result["ai_reply"], build_assistant_trouble_reply("tamil"))
 
     @patch("app.services.message_processor.groq_client", None)
     def test_missing_groq_client_never_says_noted(self):
         result = process_business_message("rice 10 kg", "user-g6")
-        self.assertEqual(result["ai_reply"], build_unknown_reply("english"))
+        self.assertEqual(result["ai_reply"], build_assistant_trouble_reply("english"))
 
     @patch("app.services.message_processor.groq_client")
     def test_compound_with_no_usable_events_does_not_acknowledge(self, mock_groq):

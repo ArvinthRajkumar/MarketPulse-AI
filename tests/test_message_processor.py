@@ -68,15 +68,15 @@ class MessageProcessorTests(unittest.TestCase):
     @patch("app.services.message_processor.groq_client")
     @patch("app.services.message_processor.understand_message")
     def test_extract_failure_reprompts_instead_of_blank_confirmation(self, mock_understand, mock_groq, mock_save_event):
-        """Groq classifies 'restock' fine, but the follow-up extract call blows up
-        (timeout/etc). Previously this staged a Confirm button over empty
+        """Groq classifies 'restock' fine, but the extract call returns unusable
+        output (malformed JSON). Previously this staged a Confirm button over empty
         extracted_data - tapping Confirm wrote an event row but never touched
         inventory_state, so the owner saw 'Saved!' for a no-op write. It should
         instead re-prompt and never stage or save anything."""
         mock_understand.return_value = MessageUnderstanding("english", "tamil", "rice came today")
         mock_groq.chat.completions.create.side_effect = [
             _groq_response("restock"),
-            Exception("Groq timeout"),
+            _groq_response("{not valid json"),
         ]
         result = process_business_message("rice came today, reply in tamil", "user-6")
         self.assertEqual(result["event_type"], "restock")

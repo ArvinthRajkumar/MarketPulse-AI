@@ -402,20 +402,20 @@ class ProcessMessageEdgeCaseTests(unittest.TestCase):
 
     @patch("app.services.message_processor.understand_message")
     @patch("app.services.message_processor.groq_client", None)
-    def test_no_groq_client_returns_unknown_with_fallback(self, mock_understand):
+    def test_no_groq_client_returns_honest_outage_reply(self, mock_understand):
         mock_understand.return_value = MessageUnderstanding("english", None, "rice added 10 kg")
         result = process_business_message("rice added 10 kg", "user-x")
-        # classify fails → event_type = unknown → fallback reply from hardcoded dict
-        self.assertEqual(result["event_type"], "unknown")
-        self.assertIn("ai_reply", result)
+        # No client is an outage, not an "unknown" message.
+        self.assertEqual(result["event_type"], "llm_unavailable")
+        self.assertIn("not saved", result["ai_reply"])
 
     @patch("app.services.message_processor.understand_message")
     @patch("app.services.message_processor.groq_client")
-    def test_groq_classify_fails_returns_unknown(self, mock_groq, mock_understand):
+    def test_groq_classify_fails_returns_outage_reply(self, mock_groq, mock_understand):
         mock_understand.return_value = MessageUnderstanding("english", None, "rice added 10 kg")
         mock_groq.chat.completions.create.side_effect = Exception("Groq timeout")
         result = process_business_message("rice added 10 kg", "user-x")
-        self.assertEqual(result["event_type"], "unknown")
+        self.assertEqual(result["event_type"], "llm_unavailable")
 
     @patch("app.services.message_processor.understand_message")
     @patch("app.services.message_processor.groq_client")
@@ -424,7 +424,7 @@ class ProcessMessageEdgeCaseTests(unittest.TestCase):
         mock_understand.return_value = MessageUnderstanding("english", None, "rice sold 5 kg")
         mock_groq.chat.completions.create.side_effect = [
             _groq_response("sale"),              # classify succeeds
-            Exception("JSON parse error"),        # extract fails
+            _groq_response("not json at all"),   # extract answers, but unusably
         ]
         result = process_business_message("rice sold 5 kg", "user-x")
         # With the fix, event_type should remain "sale" (classified), not "unknown"
@@ -435,10 +435,10 @@ class ProcessMessageEdgeCaseTests(unittest.TestCase):
         mock_understand.return_value = MessageUnderstanding("english", None, "")
         # Empty cleaned_message skips Groq in understand_message but not here.
         # process_business_message doesn't short-circuit on empty - it calls Groq.
-        # With groq_client = None, classify fails → unknown.
+        # With groq_client = None the LLM is unavailable: honest outage reply.
         with patch("app.services.message_processor.groq_client", None):
             result = process_business_message("", "user-x")
-        self.assertEqual(result["event_type"], "unknown")
+        self.assertEqual(result["event_type"], "llm_unavailable")
 
     @patch("app.services.message_processor.understand_message")
     @patch("app.services.message_processor.groq_client")
