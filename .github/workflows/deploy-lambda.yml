@@ -11,7 +11,7 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 # Cancel in-progress runs when a new commit is pushed to the same ref.
-# Never cancel deploys on main — use a unique group per SHA for main pushes.
+# Never cancel deploys on main - use a unique group per SHA for main pushes.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -77,7 +77,7 @@ jobs:
       - name: Check required secrets
         run: |
           if [ -z "${{ secrets.AWS_ACCESS_KEY_ID }}" ] || [ -z "${{ secrets.GROQ_API_KEY }}" ]; then
-            echo "::warning::Required deploy secrets not configured — skipping deploy"
+            echo "::warning::Required deploy secrets not configured - skipping deploy"
             echo "SKIP_DEPLOY=true" >> "$GITHUB_ENV"
           fi
 

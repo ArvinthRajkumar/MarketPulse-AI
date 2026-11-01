@@ -18,7 +18,7 @@ _BUTTON_BODY_LIMIT = 1024
 def verify_webhook_signature(payload: bytes, signature: str) -> bool:
     if not WHATSAPP_APP_SECRET:
         logger.error(
-            "WHATSAPP_APP_SECRET is not set — rejecting webhook to prevent unauthorized access. "
+            "WHATSAPP_APP_SECRET is not set - rejecting webhook to prevent unauthorized access. "
             "Set WHATSAPP_APP_SECRET in environment variables."
         )
         return False

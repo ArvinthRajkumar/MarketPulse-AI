@@ -38,7 +38,6 @@ _RATE_LIMIT_MESSAGES = {
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    processed_store.load()
     try:
         init_db()
         logger.info("Database initialized")
@@ -46,7 +45,7 @@ async def lifespan(_: FastAPI):
         if cleaned:
             logger.info("Cleaned %d stale pending states", cleaned)
     except RuntimeError:
-        raise  # Missing env vars or DB connection failure — fail fast
+        raise  # Missing env vars or DB connection failure - fail fast
     except Exception as exc:
         logger.warning("Could not initialize database: %s", exc)
     yield
@@ -310,7 +309,7 @@ async def trigger_low_stock_alerts(request: Request):
 async def trigger_inventory_fragment_report(request: Request):
     """Admin-facing report (not sent to store owners): inventory_state rows
     that never resolved to a real catalog item (category='other',
-    brand_owner=None) — likely duplicate line items created by the pre-fix
+    brand_owner=None) - likely duplicate line items created by the pre-fix
     normalize_item() bug in app/catalog/item_normalizer.py. Meant to be polled
     by an external scheduler or curled on demand; same auth pattern as
     /internal/low-stock-alerts.

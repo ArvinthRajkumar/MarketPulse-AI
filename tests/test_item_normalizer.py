@@ -8,14 +8,14 @@ class NormalizeItemGarbledInputTests(unittest.TestCase):
         """'xqzwbjklp' scores under CLARIFY_SCORE (50) against every catalog key
         (verified empirically: best fuzz.ratio match tops out around 33). Before
         the fix this fell through to `return text.strip()`, silently minting the
-        garbled text itself as a canonical_id — the item-normalization equivalent
+        garbled text itself as a canonical_id - the item-normalization equivalent
         of the earlier no-op-save bug, except here it *does* write something: a
         brand-new, permanent duplicate line item in inventory_state that never
         merges with the real item."""
         result = normalize_item("xqzwbjklp")
 
         # Never a plain string (which _normalize_items would treat as
-        # a ready-to-use canonical_id) — must be a clarification dict instead.
+        # a ready-to-use canonical_id) - must be a clarification dict instead.
         self.assertIsInstance(result, dict)
         self.assertTrue(result.get("needs_clarification"))
 
@@ -32,7 +32,7 @@ class NormalizeItemGarbledInputTests(unittest.TestCase):
 
     def test_garbled_name_clarification_is_unresolvable_to_any_canonical_id(self):
         """Downstream, resolve_clarification() must never turn this dict's empty
-        options into a canonical_id — confirms the non-negotiable constraint
+        options into a canonical_id - confirms the non-negotiable constraint
         holds even if a caller blindly tries to resolve a numeric/affirmative
         reply against it."""
         from app.catalog.item_normalizer import resolve_clarification

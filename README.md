@@ -1,6 +1,6 @@
 # MarketPulse AI
 
-WhatsApp-native AI inventory assistant for Indian kirana store owners. Owners send voice or text messages in Tamil, Hindi, Telugu, Kannada, or English — the bot understands, records, and replies in the same language. No app download needed.
+WhatsApp-native AI inventory assistant for Indian kirana store owners. Owners send voice or text messages in Tamil, Hindi, Telugu, Kannada, or English - the bot understands, records, and replies in the same language. No app download needed.
 
 ---
 
@@ -36,7 +36,7 @@ MarketPulse AI/
 ├── scripts/
 │   ├── admin_tools.py            ← CLI: clear/show/seed/users/reset-all
 │   └── demo.py                   ← Interactive terminal demo (local dev)
-├── tests/                        ← 195 unit tests across 9 files
+├── tests/                        ← unit tests + real-Postgres integration tests
 ├── .github/
 │   ├── workflows/deploy-lambda.yml ← CI: test + audit → build → deploy
 │   └── dependabot.yml            ← Weekly pip + actions updates
@@ -53,8 +53,8 @@ MarketPulse AI/
 | Layer | Choice |
 |---|---|
 | WhatsApp API | Meta Cloud API (`graph.facebook.com/v22.0`) |
-| LLM | Groq — `llama-3.3-70b-versatile` (configurable via `GROQ_MODEL`) |
-| Speech-to-text | Sarvam AI — `saarika:v2.5` (configurable via `SARVAM_MODEL`) |
+| LLM | Groq - `llama-3.3-70b-versatile` (configurable via `GROQ_MODEL`) |
+| Speech-to-text | Sarvam AI - `saarika:v2.5` (configurable via `SARVAM_MODEL`) |
 | Forecasting | Facebook Prophet (optional) → average-consumption fallback |
 | Backend | FastAPI (async) + Mangum for Lambda |
 | Database | Supabase PostgreSQL (ap-south-1 / Mumbai) |
@@ -122,7 +122,7 @@ ADMIN_MODE=true python -m scripts.admin_tools reset-all
 
 ---
 
-## Production — AWS Lambda
+## Production - AWS Lambda
 
 ### Architecture
 
@@ -144,7 +144,7 @@ WhatsApp → API Gateway → Lambda (marketpulse-ai, ap-south-1)
 
 | Table | Purpose |
 |---|---|
-| `events` | Append-only event log — source of truth |
+| `events` | Append-only event log - source of truth |
 | `inventory_state` | Current stock per item per store (projection of events) |
 | `udhaar` | Credit ledger per customer per store |
 | `stores` | Store metadata (`store_id` = WhatsApp number) |
@@ -154,17 +154,17 @@ WhatsApp → API Gateway → Lambda (marketpulse-ai, ap-south-1)
 | `rate_limit_log` | Per-phone sliding-window rate-limit log |
 | `loan_consent_clicks` | Low-stock-alert / working-capital button taps |
 
-### CI/CD — GitHub Actions
+### CI/CD - GitHub Actions
 
 [.github/workflows/deploy-lambda.yml](.github/workflows/deploy-lambda.yml) runs on every push to `main`, every PR targeting `main`, and `workflow_dispatch`:
 
-1. **`test` job** — installs deps (with pip cache), runs all 195 unit tests under `coverage`.
-2. **`security` job** (parallel, non-blocking) — `pip-audit` scans dependencies for CVEs.
-3. **`deploy` job** (push/dispatch only, after `test`) —
+1. **`test` job** - installs deps (with pip cache), starts a `postgres:16` service, runs the unit and DB integration tests under `coverage`.
+2. **`security` job** (parallel, blocks deploy) - `pip-audit` scans dependencies for CVEs.
+3. **`deploy` job** (push/dispatch only, after `test` and `security`) -
    - Resolves the deps Lambda Layer by `sha256(requirements.txt)`. Hits cache or publishes a new layer version.
    - Builds an app-only zip (`lambda_handler.py` + `app/`).
    - Updates function code + environment + layer ARN.
-   - Verifies deployment by invoking once.
+   - Verifies deployment by sending an API Gateway `GET /health` event; fails the job unless the app returns 200.
 
 PR runs and superseded branch runs cancel themselves via `concurrency`. Main-branch deploys never cancel.
 
@@ -180,7 +180,7 @@ PR runs and superseded branch runs cancel themselves via `concurrency`. Main-bra
 | `GROQ_API_KEY` | Groq API key |
 | `WHATSAPP_TOKEN` | Meta WhatsApp Cloud API bearer token |
 | `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp Business phone number ID |
-| `WHATSAPP_APP_SECRET` | Meta App Secret — **required**; missing value causes all webhooks to be rejected |
+| `WHATSAPP_APP_SECRET` | Meta App Secret - **required**; missing value causes all webhooks to be rejected |
 | `VERIFY_TOKEN` | Webhook verification token |
 | `DATABASE_URL` | PostgreSQL connection string |
 | `SARVAM_API_KEY` | Sarvam AI key for voice transcription |
@@ -192,10 +192,10 @@ PR runs and superseded branch runs cancel themselves via `concurrency`. Main-bra
 
 ### Lambda runtime notes
 
-- `WHATSAPP_APP_SECRET` **must** be set — the app rejects all webhooks if it's missing (no bypass path).
+- `WHATSAPP_APP_SECRET` **must** be set - the app rejects all webhooks if it's missing (no bypass path).
 - Six critical env vars are validated at cold start (`config.py:validate_runtime_config`). Missing any one causes a fast `RuntimeError` before the first request is handled.
-- Sarvam transcription timeout is capped at 25 s to stay within the API Gateway 29 s hard limit.
-- Voice transcription + two Groq calls can approach the 29 s limit on slow networks. If voice traffic grows, move processing to a background queue.
+- Timeouts are sized for the API Gateway 29 s limit: Sarvam 12 s, Groq 6 s with 1 retry, DB pool checkout 5 s. A voice note that hits every worst case can still exceed 29 s; the dedup reservation stops Meta's retry from double-processing, but if voice traffic grows, move processing to a background queue.
+- LLM calls per message: greeting 0, unknown or query 1 (classify), stock/udhaar write 2 (classify + JSON-mode extract).
 - Prophet is `import`-guarded; if the wheel isn't in the layer, forecasting falls back to average-consumption logic.
 
 ---
@@ -206,8 +206,9 @@ PR runs and superseded branch runs cancel themselves via `concurrency`. Main-bra
 |---|---|---|---|
 | `GET` | `/webhook` | `hub.verify_token` query param vs `VERIFY_TOKEN` | Meta webhook verification handshake |
 | `POST` | `/webhook` | HMAC-SHA256 (`X-Hub-Signature-256`) vs `WHATSAPP_APP_SECRET` | Receive WhatsApp messages (text, audio, interactive button) |
-| `POST` | `/test` | `X-API-Key` vs `TEST_API_KEY` (endpoint disabled if unset) | Dev/test entry — runs the full message pipeline without WhatsApp |
+| `POST` | `/test` | `X-API-Key` vs `TEST_API_KEY` (endpoint disabled if unset) | Dev/test entry - runs the full message pipeline without WhatsApp |
 | `POST` | `/internal/low-stock-alerts` | `X-API-Key` vs `ALERTS_API_KEY` (endpoint disabled if unset) | Trigger a low-stock alert scan + dispatch |
+| `POST` | `/internal/inventory-fragments` | `X-API-Key` vs `ALERTS_API_KEY` (endpoint disabled if unset) | Admin report of inventory rows that never matched a catalog item |
 | `GET` | `/health` | None | Liveness probe + DB connectivity check |
 
 ---
@@ -215,10 +216,10 @@ PR runs and superseded branch runs cancel themselves via `concurrency`. Main-bra
 ## Database migrations
 
 ```bash
-# 001 — Fix event_type CHECK constraint, add stores table
+# 001 - Fix event_type CHECK constraint, add stores table
 psql "$DATABASE_URL" -f migrations/001_fix_event_type_constraint_add_stores.sql
 
-# 002 — Revoke anon/authenticated EXECUTE on rls_auto_enable; index FK columns
+# 002 - Revoke anon/authenticated EXECUTE on rls_auto_enable; index FK columns
 psql "$DATABASE_URL" -f migrations/002_security_hardening.sql
 ```
 
@@ -232,7 +233,13 @@ Both migrations are idempotent and safe to re-run.
 python -m unittest discover -s tests -v
 ```
 
-**195 tests** across 9 files: webhook routing, HMAC verification, message processing, language detection, formatting, rate limiting, audio validation, alert flows, forecast service, state store, and end-to-end comprehensive scenarios. CI runs with coverage tracking — current threshold is non-blocking (set in `.github/workflows/deploy-lambda.yml`).
+Unit tests cover webhook routing, HMAC, greetings, message processing, language detection, formatting, rate limiting, audio validation, alerts, forecasting and the state store. `tests/test_database_integration.py` runs against a real PostgreSQL and is skipped unless `TEST_DATABASE_URL` points at a disposable database:
+
+```bash
+TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/marketpulse_test python -m unittest discover -s tests
+```
+
+CI runs both with coverage tracking; the coverage threshold is non-blocking (set in `.github/workflows/deploy-lambda.yml`).
 
 ---
 

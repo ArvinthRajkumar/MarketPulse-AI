@@ -31,7 +31,6 @@ EVENT_TYPES = {
     "unknown",
 }
 
-INVENTORY_STATUSES = {"in_stock", "low_stock", "stockout", "unknown"}
 
 
 def _get_pool() -> ConnectionPool:
@@ -304,7 +303,7 @@ def cleanup_stale_pending_states() -> int:
       5 minutes, shorter than the 10 minute stale window, so a redelivery
       between minute 5 and 10 was processed twice.)
     - processed_messages that were reserved but never completed (crashed Lambda),
-      stuck for more than 5 minutes — release them so retries can proceed
+      stuck for more than 5 minutes - release them so retries can proceed
 
     Returns total row count deleted.
     """
@@ -742,7 +741,7 @@ def _upsert_inventory_state(*, cur, store_id: str, event_id: str, event_type: st
         if quantity is not None and estimated_qty is not None:
             estimated_qty = max(estimated_qty - quantity, 0.0)
         elif quantity is not None and estimated_qty is None:
-            # Sale for an item with no prior stock record — treat as stockout
+            # Sale for an item with no prior stock record - treat as stockout
             estimated_qty = 0.0
         status = _status_from_qty(estimated_qty, low_stock_threshold)
         if estimated_qty == 0:
@@ -1004,12 +1003,12 @@ def query_low_stock_alert_candidates(store_id: str | None = None) -> list[dict[s
 
 def query_fragmented_inventory_items(store_id: str | None = None) -> list[dict[str, Any]]:
     """Flag inventory_state rows whose item_normalised never resolved to a real
-    catalog entry — get_category()/get_brand_owner() default to 'other'/None
-    for any id absent from ITEM_CATALOG (see item_normalizer.get_item_info,
+    catalog entry - get_category()/get_brand_owner() default to 'other'/None
+    for any id absent from ITEM_CATALOG (see item_normalizer.get_category,
     the only place category='other' is ever produced). These are the likely
     artifacts of the pre-fix normalize_item() bug, which minted raw,
     unrecognized text as a fake canonical_id instead of asking for
-    clarification — each one is a probable duplicate line item silently
+    clarification - each one is a probable duplicate line item silently
     fragmenting a store owner's real inventory.
 
     category/brand_owner aren't persisted columns on inventory_state, so this
@@ -1098,23 +1097,6 @@ def log_loan_consent_click(store_id: str, source: str, button_id: str, metadata:
     finally:
         _release(conn)
 
-
-def query_loan_consent_clicks(store_id: str) -> list[dict[str, Any]]:
-    conn = get_connection()
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT store_id, source, button_id, metadata, created_at
-                FROM loan_consent_clicks
-                WHERE store_id = %s
-                ORDER BY created_at DESC
-                """,
-                (store_id,),
-            )
-            return cur.fetchall()
-    finally:
-        _release(conn)
 
 def _create_rate_limit_table(cur):
     cur.execute("""

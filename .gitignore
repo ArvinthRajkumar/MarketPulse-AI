@@ -27,7 +27,7 @@ pending_clarifications.json
 lambda-env.json
 lambda_function_payload.zip
 
-# Local assistant config — not committed
+# Local assistant config - not committed
 .claude/
 CLAUDE.md
 

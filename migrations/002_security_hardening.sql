@@ -11,7 +11,7 @@
 --    Zero rows today; cheap to add now and avoids seq-scans on cascading
 --    lookups once events table grows.
 --
--- Idempotent — safe to re-run.
+-- Idempotent - safe to re-run.
 
 REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon, authenticated;
 

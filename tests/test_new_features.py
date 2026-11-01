@@ -184,7 +184,7 @@ class GetReorderSuggestionsTests(unittest.TestCase):
             {"item_normalised": "oil", "status": "low_stock", "estimated_qty": 1.0,
              "qty_unit": "litre", "estimated_days_remaining": 3, "avg_daily_consumption": 3.0}
         ]
-        # Only 5 data points — below 14 threshold
+        # Only 5 data points - below 14 threshold
         sales = [{"ds": f"2026-03-{i:02d}", "y": 3.0} for i in range(1, 6)]
         with patch("app.services.forecast_service.query_inventory", return_value=inventory), \
              patch("app.services.forecast_service.query_daily_sales", return_value={"oil": sales}):
@@ -234,7 +234,7 @@ def _webhook_payload(message_id="wamid-rl", body="test message"):
 class ServerRateLimitTests(unittest.TestCase):
     def test_rate_limited_request_sends_tamil_rejection_and_does_not_process(self):
         payload = _webhook_payload()
-        with patch("app.server.processed_store.load"), patch("app.server.init_db"), patch("app.server.cleanup_stale_pending_states", return_value=0):
+        with patch("app.server.init_db"), patch("app.server.cleanup_stale_pending_states", return_value=0):
             with TestClient(app) as client:
                 with patch("app.server.verify_webhook_signature", return_value=True), \
                      patch("app.server.processed_store.reserve", return_value=True), \
@@ -256,7 +256,7 @@ class ServerRateLimitTests(unittest.TestCase):
     def test_non_rate_limited_request_proceeds_normally(self):
         payload = _webhook_payload(message_id="wamid-ok")
         result = {"ai_reply": "சரி!", "language": "tamil"}
-        with patch("app.server.processed_store.load"), patch("app.server.init_db"), patch("app.server.cleanup_stale_pending_states", return_value=0):
+        with patch("app.server.init_db"), patch("app.server.cleanup_stale_pending_states", return_value=0):
             with TestClient(app) as client:
                 with patch("app.server.verify_webhook_signature", return_value=True), \
                      patch("app.server.processed_store.reserve", return_value=True), \

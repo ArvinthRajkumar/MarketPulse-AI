@@ -51,7 +51,6 @@ from app.utils.language_utils import heuristic_detect_language
 @contextmanager
 def test_client_context():
     with (
-        patch("app.server.processed_store.load"),
         patch("app.server.init_db"),
         patch("app.server.cleanup_stale_pending_states", return_value=0),
         patch("app.server.is_rate_limited", return_value=False),
@@ -252,7 +251,7 @@ class SafeUrlTests(unittest.TestCase):
         self.assertFalse(is_safe_url("http://[::1]/evil"))
 
     def test_ipv6_all_interfaces_blocked(self):
-        # :: maps to 0.0.0.0 equivalent — must be blocked
+        # :: maps to 0.0.0.0 equivalent - must be blocked
         self.assertFalse(is_safe_url("http://[::]/evil"))
 
     def test_ftp_scheme_blocked(self):
@@ -435,7 +434,7 @@ class ProcessMessageEdgeCaseTests(unittest.TestCase):
     def test_empty_text_returns_unknown(self, mock_understand):
         mock_understand.return_value = MessageUnderstanding("english", None, "")
         # Empty cleaned_message skips Groq in understand_message but not here.
-        # process_business_message doesn't short-circuit on empty — it calls Groq.
+        # process_business_message doesn't short-circuit on empty - it calls Groq.
         # With groq_client = None, classify fails → unknown.
         with patch("app.services.message_processor.groq_client", None):
             result = process_business_message("", "user-x")
@@ -586,7 +585,7 @@ class BuildConfirmationTextTests(unittest.TestCase):
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# build_low_stock_alert_text — days hint localization
+# build_low_stock_alert_text - days hint localization
 # ──────────────────────────────────────────────────────────────────────────────
 
 class LowStockAlertTextTests(unittest.TestCase):
@@ -828,7 +827,7 @@ class AudioPipelineTests(unittest.TestCase):
 
 class MalformedWebhookTests(unittest.TestCase):
     def test_status_update_payload_returns_200(self):
-        """WhatsApp sends delivery/read status updates — must be ignored gracefully."""
+        """WhatsApp sends delivery/read status updates - must be ignored gracefully."""
         status_payload = {
             "entry": [{"changes": [{"value": {"statuses": [{"id": "wamid-status", "status": "delivered"}]}}]}]
         }

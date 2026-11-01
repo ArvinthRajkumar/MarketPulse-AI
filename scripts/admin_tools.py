@@ -1,4 +1,4 @@
-"""MarketPulse AI — Admin CLI tool for demos and data management.
+"""MarketPulse AI - Admin CLI tool for demos and data management.
 
 Requires ADMIN_MODE=true and ADMIN_PHONE env vars. Every command that takes
 --phone only works for the admin number; attempts with any other number are
@@ -267,7 +267,7 @@ def cmd_fragments(phone: str | None = None) -> None:
         return
 
     print(f"\n=== UNRECOGNIZED INVENTORY ITEMS{f' ({phone})' if phone else ''} ===")
-    print("These item_normalised values aren't in ITEM_CATALOG — likely garbled")
+    print("These item_normalised values aren't in ITEM_CATALOG - likely garbled")
     print("names that fragmented into duplicate line items (pre-fix normalize_item bug).\n")
     print(f"{_fmt('store_id', 20)} | {_fmt('item_normalised', 25)} | {_fmt('qty', 12)} | last updated")
     print("-" * 90)
@@ -303,7 +303,7 @@ def cmd_reset_all() -> None:
 
 def print_help() -> None:
     print(
-        """MarketPulse AI — Admin CLI
+        """MarketPulse AI - Admin CLI
 
 Commands:
   clear       Delete all data for a specific store (phone number)
@@ -348,7 +348,7 @@ def main() -> None:
         elif args.command == "users":
             cmd_users()
         elif args.command == "fragments":
-            # Cross-store audit, same privilege tier as `users` — --phone here
+            # Cross-store audit, same privilege tier as `users` - --phone here
             # is an optional filter, not restricted to ADMIN_PHONE like
             # clear/show/seed (which touch a single store's own data).
             cmd_fragments(args.phone)

@@ -79,7 +79,7 @@ async def handle_loan_offer_button(from_number: str, button_id: str) -> dict[str
     item_name = get_display_name(item_id, language)
     reply = build_loan_offer_button_reply(action=action, item_name=item_name, language=language)
 
-    # Always log the tap — this is the core LSP signal regardless of action
+    # Always log the tap - this is the core LSP signal regardless of action
     log_loan_consent_click(
         from_number,
         source="low_stock_alert",

@@ -124,7 +124,7 @@ def display_result(data: dict):
 def main():
     print()
     print("  ╔══════════════════════════════════════╗")
-    print("  ║     MarketPulse AI — Demo Terminal   ║")
+    print("  ║     MarketPulse AI - Demo Terminal   ║")
     print("  ║  Type messages like a Kirana owner    ║")
     print("  ║  voice:<url> to test voice notes      ║")
     print("  ║  Type 'quit' to exit                  ║")

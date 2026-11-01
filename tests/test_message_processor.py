@@ -70,7 +70,7 @@ class MessageProcessorTests(unittest.TestCase):
     def test_extract_failure_reprompts_instead_of_blank_confirmation(self, mock_understand, mock_groq, mock_save_event):
         """Groq classifies 'restock' fine, but the follow-up extract call blows up
         (timeout/etc). Previously this staged a Confirm button over empty
-        extracted_data — tapping Confirm wrote an event row but never touched
+        extracted_data - tapping Confirm wrote an event row but never touched
         inventory_state, so the owner saw 'Saved!' for a no-op write. It should
         instead re-prompt and never stage or save anything."""
         mock_understand.return_value = MessageUnderstanding("english", "tamil", "rice came today")
@@ -132,7 +132,7 @@ class MessageProcessorTests(unittest.TestCase):
     @patch("app.services.message_processor.understand_message")
     def test_compound_message_reprompts_when_all_subevents_lack_data(self, mock_understand, mock_groq, mock_save_event):
         """If every sub-event in a compound message lacks usable data, nothing should
-        be staged or saved — same non-negotiable constraint as the single-event path."""
+        be staged or saved - same non-negotiable constraint as the single-event path."""
         mock_understand.return_value = MessageUnderstanding("english", "english", "rice came and something sold")
         mock_groq.chat.completions.create.side_effect = [
             _groq_response("compound"),

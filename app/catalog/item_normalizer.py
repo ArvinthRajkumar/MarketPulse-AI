@@ -2342,7 +2342,7 @@ _SORTED_KEYS = sorted(ITEM_MAPPINGS.keys(), key=len, reverse=True)
 # combining marks, digits, spaces and ' & -, so those are never split.
 _WORD_SPLIT = re.compile(r"[\s,.;:!?()/+*\"]+")
 
-# Tamil script display names (native script — overrides Romanised display_tamil in ITEM_CATALOG)
+# Tamil script display names (native script - overrides Romanised display_tamil in ITEM_CATALOG)
 _TAMIL_SCRIPT_DISPLAY: dict[str, str] = {
     # Grains & flour
     "wheat_flour": "கோதுமை மாவு",
@@ -2507,7 +2507,7 @@ def _build_item_clarification(original_text: str, options: list[str]) -> dict:
     With `options` empty (the <50 confidence "no match" tier, or a degenerate
     empty catalog): there is nothing worth suggesting, so this instead tells
     the owner the item wasn't recognized and asks them to resend it. Either
-    way, no canonical_id is minted here — the caller must wait for a resolved
+    way, no canonical_id is minted here - the caller must wait for a resolved
     clarification (see resolve_clarification) or a fresh, recognizable message
     before anything gets normalized or written to inventory_state.
     """
@@ -2525,43 +2525,18 @@ def _build_item_clarification(original_text: str, options: list[str]) -> dict:
             "options": [],
         }
 
-    options_text_tamil = "\n".join(
-        f"{i}. {ITEM_CATALOG.get(o, {}).get('display_tamil', o)}"
-        for i, o in enumerate(options, 1)
-    )
-    options_text_hindi = "\n".join(
-        f"{i}. {ITEM_CATALOG.get(o, {}).get('display_hindi', o)}"
-        for i, o in enumerate(options, 1)
-    )
-    options_text_telugu = "\n".join(
-        f"{i}. {ITEM_CATALOG.get(o, {}).get('display_telugu', ITEM_CATALOG.get(o, {}).get('display_english', o))}"
-        for i, o in enumerate(options, 1)
-    )
-    options_text_english = "\n".join(
-        f"{i}. {ITEM_CATALOG.get(o, {}).get('display_english', o)}"
-        for i, o in enumerate(options, 1)
-    )
-    options_text_kannada = "\n".join(
-        f"{i}. {_KANNADA_DISPLAY.get(o, ITEM_CATALOG.get(o, {}).get('display_english', o))}"
-        for i, o in enumerate(options, 1)
-    )
-
-    first_tamil = ITEM_CATALOG.get(options[0], {}).get("display_tamil", options[0])
-    first_hindi = ITEM_CATALOG.get(options[0], {}).get("display_hindi", options[0])
-    first_english = ITEM_CATALOG.get(options[0], {}).get("display_english", options[0])
-    first_telugu = ITEM_CATALOG.get(options[0], {}).get("display_telugu",
-                   ITEM_CATALOG.get(options[0], {}).get("display_english", options[0]))
-    first_kannada = _KANNADA_DISPLAY.get(options[0],
-                    ITEM_CATALOG.get(options[0], {}).get("display_english", options[0]))
-
+    # Same names the confirmation text uses (native-script Tamil/Kannada). The
+    # Tamil list used to show romanized names ("Godhumai maavu") here only.
+    names = {lang: [get_display_name(o, lang) for o in options] for lang in ("tamil", "hindi", "telugu", "kannada", "english")}
+    lists = {lang: "\n".join(f"{i}. {name}" for i, name in enumerate(names[lang], 1)) for lang in names}
     return {
         "needs_clarification": True,
         "original_text": stripped,
-        "question_tamil": f"நீங்கள் சொல்வது '{first_tamil}'-ஆ? நம்பர் சொல்லுங்க:\n{options_text_tamil}",
-        "question_hindi": f"आप '{first_hindi}' बोल रहे हैं? नंबर बताइए:\n{options_text_hindi}",
-        "question_telugu": f"మీరు చెప్పింది '{first_telugu}'-ఆ? నంబర్ చెప్పండి:\n{options_text_telugu}",
-        "question_kannada": f"ನೀವು ಹೇಳಿದ್ದು '{first_kannada}'-ಆ? ನಂಬರ್ ಹೇಳಿ:\n{options_text_kannada}",
-        "question_english": f"Did you mean '{first_english}'? Reply with a number:\n{options_text_english}",
+        "question_tamil": f"நீங்கள் சொல்வது '{names['tamil'][0]}'-ஆ? நம்பர் சொல்லுங்க:\n{lists['tamil']}",
+        "question_hindi": f"आप '{names['hindi'][0]}' बोल रहे हैं? नंबर बताइए:\n{lists['hindi']}",
+        "question_telugu": f"మీరు చెప్పింది '{names['telugu'][0]}'-ఆ? నంబర్ చెప్పండి:\n{lists['telugu']}",
+        "question_kannada": f"ನೀವು ಹೇಳಿದ್ದು '{names['kannada'][0]}'-ಆ? ನಂಬರ್ ಹೇಳಿ:\n{lists['kannada']}",
+        "question_english": f"Did you mean '{names['english'][0]}'? Reply with a number:\n{lists['english']}",
         "options": options,
     }
 
@@ -2571,11 +2546,11 @@ def normalize_item(text: str) -> str | dict:
 
     Returns:
         str: canonical_id when match confidence >= 80%
-        dict: clarification object when confidence is < 80% — either a
+        dict: clarification object when confidence is < 80% - either a
               suggestion to confirm (50-79%, options non-empty) or a plain
               "I didn't recognize this, please resend" prompt (< 50%, options
               empty). Never silently returns unrecognized raw text as a
-              canonical_id — doing so used to fragment inventory_state with a
+              canonical_id - doing so used to fragment inventory_state with a
               brand-new "item" per garbled name.
     """
     if not text:
@@ -2583,11 +2558,11 @@ def normalize_item(text: str) -> str | dict:
 
     cleaned = " ".join(text.lower().split())
 
-    # 1. Exact match — 100% confidence
+    # 1. Exact match - 100% confidence
     if cleaned in ITEM_MAPPINGS:
         return ITEM_MAPPINGS[cleaned]
 
-    # 2. Whole-word match (longest key first) — high confidence. "50 kilo maavu"
+    # 2. Whole-word match (longest key first) - high confidence. "50 kilo maavu"
     # finds "maavu". A raw substring test also found "oil" inside "toilet
     # cleaner" and "mosquito coil" (-> sunflower_oil), "rai" inside "raisins"
     # and "grains" (-> mustard_seeds) and "bru" inside "brush" (-> bru_coffee).
@@ -2596,7 +2571,7 @@ def normalize_item(text: str) -> str | dict:
         if f" {key} " in padded:
             return ITEM_MAPPINGS[key]
 
-    # 3. Fuzzy match — check score
+    # 3. Fuzzy match - check score
     results = process.extract(
         cleaned,
         ITEM_MAPPINGS.keys(),
@@ -2605,17 +2580,17 @@ def normalize_item(text: str) -> str | dict:
     )
 
     # process.extract has no score_cutoff, so `results` is only empty when
-    # ITEM_MAPPINGS itself is empty — that's a degenerate catalog state, not a
+    # ITEM_MAPPINGS itself is empty - that's a degenerate catalog state, not a
     # real "no match" outcome. The single, correctly-labeled "no match" path
     # is the score < CLARIFY_SCORE branch at the bottom of this function.
     if results:
         best_key, best_score, _ = results[0]
 
-        # High confidence — return directly
+        # High confidence - return directly
         if best_score >= CONFIDENT_SCORE:
             return ITEM_MAPPINGS[best_key]
 
-        # Medium confidence — suggest candidates, ask the owner to confirm
+        # Medium confidence - suggest candidates, ask the owner to confirm
         if best_score >= CLARIFY_SCORE:
             seen = set()
             options = []
@@ -2629,7 +2604,7 @@ def normalize_item(text: str) -> str | dict:
             return _build_item_clarification(text, options)
 
     # No reasonable match (score < CLARIFY_SCORE, or an empty catalog). Do NOT
-    # mint a canonical_id from unrecognized text — ask the owner to confirm or
+    # mint a canonical_id from unrecognized text - ask the owner to confirm or
     # resend instead of silently fragmenting inventory_state.
     return _build_item_clarification(text, [])
 
@@ -2680,26 +2655,6 @@ def get_brand_owner(item_id: str) -> str | None:
     return None
 
 
-def get_item_info(item_id: str) -> dict:
-    """Return full info dict for an item_id."""
-    info = ITEM_CATALOG.get(item_id)
-    if info:
-        return {
-            "category": info["category"],
-            "brand_owner": info["brand_owner"],
-            "display_tamil": info["display_tamil"],
-            "display_hindi": info["display_hindi"],
-            "display_english": info["display_english"],
-        }
-    return {
-        "category": "other",
-        "brand_owner": None,
-        "display_tamil": item_id,
-        "display_hindi": item_id,
-        "display_english": item_id,
-    }
-
-
 def get_display_name(item_id: str, lang: str = "tamil") -> str:
     """Return display name in the given language (tamil/hindi/telugu/kannada/english).
     Falls back to english → item_id for missing translations."""
@@ -2719,89 +2674,9 @@ def get_display_name(item_id: str, lang: str = "tamil") -> str:
         name = info.get(f"display_{lang}")
         if name:
             return name
-        # Telugu fallback: try english (not hindi — Telugu speakers don't necessarily know Hindi)
+        # Telugu fallback: try english (not hindi - Telugu speakers don't necessarily know Hindi)
         if lang == "telugu":
             return info.get("display_english", item_id)
         return info.get("display_english", item_id)
     return item_id
 
-
-if __name__ == "__main__":
-    # ── Original 10 tests ──
-    assert normalize_item("maavu") == "wheat_flour", f"Got: {normalize_item('maavu')}"
-    assert normalize_item("Aata") == "wheat_flour", f"Got: {normalize_item('Aata')}"
-    assert normalize_item("50 kilo maavu") == "wheat_flour", f"Got: {normalize_item('50 kilo maavu')}"
-    assert normalize_item("parle g") == "parle_g_biscuit", f"Got: {normalize_item('parle g')}"
-    assert normalize_item("Parle-G") == "parle_g_biscuit", f"Got: {normalize_item('Parle-G')}"
-    assert normalize_item("paal") == "milk", f"Got: {normalize_item('paal')}"
-    assert normalize_item("doodh") == "milk", f"Got: {normalize_item('doodh')}"
-    assert normalize_item("haldi") == "turmeric", f"Got: {normalize_item('haldi')}"
-    assert normalize_item("seb") == "apple", f"Got: {normalize_item('seb')}"
-    assert normalize_item("vengayam") == "onion", f"Got: {normalize_item('vengayam')}"
-    assert normalize_item("pyaaz") == "onion", f"Got: {normalize_item('pyaaz')}"
-
-    # ── Fuzzy match tests ──
-    assert normalize_item("mavu") == "wheat_flour", f"Got: {normalize_item('mavu')}"
-    assert normalize_item("biscit") == "biscuit", f"Got: {normalize_item('biscit')}"
-    assert normalize_item("suger") == "sugar", f"Got: {normalize_item('suger')}"
-
-    # ── 20 brand tests ──
-    assert normalize_item("surf excel") == "surf_excel_detergent", f"Got: {normalize_item('surf excel')}"
-    assert normalize_item("sarf") == "surf_excel_detergent", f"Got: {normalize_item('sarf')}"
-    assert normalize_item("aashirvaad") == "aashirvaad_atta", f"Got: {normalize_item('aashirvaad')}"
-    assert normalize_item("tata tea") == "tata_tea", f"Got: {normalize_item('tata tea')}"
-    assert normalize_item("red label") == "red_label_tea", f"Got: {normalize_item('red label')}"
-    assert normalize_item("bru coffee") == "bru_coffee", f"Got: {normalize_item('bru coffee')}"
-    assert normalize_item("nescafe") == "nescafe", f"Got: {normalize_item('nescafe')}"
-    assert normalize_item("amul butter") == "amul_butter", f"Got: {normalize_item('amul butter')}"
-    assert normalize_item("thums up") == "thums_up", f"Got: {normalize_item('thums up')}"
-    assert normalize_item("frooti") == "frooti", f"Got: {normalize_item('frooti')}"
-    assert normalize_item("good day") == "britannia_good_day", f"Got: {normalize_item('good day')}"
-    assert normalize_item("mdh masala") == "mdh_masala", f"Got: {normalize_item('mdh masala')}"
-    assert normalize_item("sakthi masala") == "sakthi_masala", f"Got: {normalize_item('sakthi masala')}"
-    assert normalize_item("goldwinner") == "goldwinner_oil", f"Got: {normalize_item('goldwinner')}"
-    assert normalize_item("dairy milk") == "dairy_milk", f"Got: {normalize_item('dairy milk')}"
-    assert normalize_item("kitkat") == "kitkat", f"Got: {normalize_item('kitkat')}"
-    assert normalize_item("tata salt") == "tata_salt", f"Got: {normalize_item('tata salt')}"
-    assert normalize_item("gold flake") == "gold_flake", f"Got: {normalize_item('gold flake')}"
-    assert normalize_item("bisleri") == "bisleri", f"Got: {normalize_item('bisleri')}"
-    assert normalize_item("yippee") == "yippee_noodles", f"Got: {normalize_item('yippee')}"
-
-    # ── Category & brand_owner tests ──
-    assert get_category("surf_excel_detergent") == "detergent"
-    assert get_brand_owner("surf_excel_detergent") == "HUL"
-    assert get_brand_owner("parle_g_biscuit") == "Parle"
-    assert get_brand_owner("wheat_flour") is None
-    assert get_category("amul_butter") == "dairy"
-    assert get_brand_owner("amul_butter") == "Amul"
-
-    # ── Clarification tests ──
-    # Gibberish should return original text (no clarification needed)
-    result = normalize_item("xyzzyflurb123")
-    assert isinstance(result, str), f"Expected str for gibberish, got: {type(result)}"
-
-    # ── Display name tests ──
-    assert get_display_name("wheat_flour", "tamil") == "Godhumai maavu"
-    assert get_display_name("rice", "hindi") == "Chawal"
-    assert get_display_name("onion", "english") == "Onion"
-
-    # ── get_item_info tests ──
-    info = get_item_info("amul_butter")
-    assert info["category"] == "dairy"
-    assert info["brand_owner"] == "Amul"
-    assert info["display_tamil"] == "Amul vennai"
-
-    # ── resolve_clarification tests ──
-    test_options = ["wheat_flour", "maida", "rava"]
-    assert resolve_clarification("1", test_options) == "wheat_flour"
-    assert resolve_clarification("2", test_options) == "maida"
-    assert resolve_clarification("3", test_options) == "rava"
-    assert resolve_clarification("yes", test_options) == "wheat_flour"
-    assert resolve_clarification("seri", test_options) == "wheat_flour"
-    assert resolve_clarification("haan", test_options) == "wheat_flour"
-    assert resolve_clarification("99", test_options) is None
-
-    # Count totals
-    print(f"Total mappings: {len(ITEM_MAPPINGS)}")
-    print(f"Total catalog items: {len(ITEM_CATALOG)}")
-    print(f"All tests passed!")

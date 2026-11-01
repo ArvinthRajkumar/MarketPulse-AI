@@ -203,7 +203,6 @@ def build_confirmation_text(*, event_type: str, extracted_data: dict, language: 
     type_prefixes = {"tamil": "வகை", "hindi": "प्रकार", "telugu": "రకం", "kannada": "ವಿಧ", "english": "Type"}
     party_labels = {"tamil": "பெயர்", "hindi": "पार्टी", "telugu": "పార్టీ", "kannada": "ಹೆಸರು", "english": "Party"}
     amount_labels = {"tamil": "தொகை", "hindi": "राशि", "telugu": "మొత్తం", "kannada": "ಮೊತ್ತ", "english": "Amount"}
-    price_labels = {"tamil": "புதிய விலை", "hindi": "नई कीमत", "telugu": "కొత్త ధర", "kannada": "ಹೊಸ ಬೆಲೆ", "english": "New price"}
 
     label = event_labels.get(event_type, event_labels["unknown"])
     type_label = label.get(language, label["default"])
@@ -218,7 +217,7 @@ def build_confirmation_text(*, event_type: str, extracted_data: dict, language: 
         price = item.get("price")
         line = f"- {name}: {qty}"
         if price not in (None, ""):
-            line += f" {'விலையில்' if language == 'tamil' else 'at Rs'} {price}" if language == "tamil" else f" at Rs {price}"
+            line += f" விலையில் {price}" if language == "tamil" else f" at Rs {price}"
         lines.append(line)
 
     party_name = extracted_data.get("party_name") or extracted_data.get("customer_name")
