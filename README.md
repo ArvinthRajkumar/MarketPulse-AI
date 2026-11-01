@@ -221,6 +221,43 @@ Loan prompts (low-stock loan button, post-restock working capital offer, waitlis
 
 ---
 
+## Monitoring and alarms
+
+`scripts/setup_alarms.sh` creates the CloudWatch alarms as code (region `ap-south-1`, idempotent, safe to re-run):
+
+```bash
+./scripts/setup_alarms.sh you@example.com            # FUNCTION_NAME=... to override marketpulse-ai
+```
+
+It creates an SNS topic `marketpulse-ai-alerts` with an email subscription (click the confirmation email AWS sends), and these alarms, each over 5 minutes:
+
+| Alarm | Fires when |
+|---|---|
+| `marketpulse-ai-errors` | Lambda `Errors` > 0 |
+| `marketpulse-ai-duration-p95` | Lambda `Duration` p95 > 20 s |
+| `marketpulse-ai-throttles` | Lambda `Throttles` > 0 |
+| `marketpulse-ai-LLM_MODEL_UNAVAILABLE` | a log line contains `LLM_MODEL_UNAVAILABLE` (a Groq model is retired or was skipped: update `GROQ_MODELS`) |
+| `marketpulse-ai-LLM_ALL_MODELS_FAILED` | a log line contains `LLM_ALL_MODELS_FAILED` (no model answered; owners are getting the outage reply) |
+| `marketpulse-ai-WHATSAPP_SEND_BLOCKED` | a log line contains `WhatsApp send BLOCKED` (CRITICAL Meta error: billing, account lock, expired token) |
+
+IAM permissions for whoever runs it:
+
+```json
+{
+  "Effect": "Allow",
+  "Action": [
+    "sns:CreateTopic", "sns:Subscribe", "sns:ListSubscriptionsByTopic",
+    "cloudwatch:PutMetricAlarm",
+    "logs:DescribeLogGroups", "logs:CreateLogGroup", "logs:PutMetricFilter"
+  ],
+  "Resource": "*"
+}
+```
+
+`scripts/find_llm_outage.md` has the Logs Insights queries for sizing an LLM outage after the fact.
+
+---
+
 ## Database migrations
 
 ```bash
