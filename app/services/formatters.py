@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from app.core.config import INDIA_TZ, LOAN_WAITLIST_URL, RESTOCK_LOAN_AMOUNT, WORKING_CAPITAL_LOAN_AMOUNT
 from app.catalog.item_normalizer import get_display_name, normalize_item
+from app.storage.database import restocked_qty
 
 
 def get_clarification_question(clarification: dict, language: str) -> str:
@@ -58,8 +59,47 @@ def build_resolution_reply(item_id: str, language: str) -> str:
 def _format_qty(qty, unit) -> str:
     if qty is None:
         return "?"
-    qty_str = f"{qty:g}" if isinstance(qty, float) else str(qty)
+    qty_str = _format_number(qty)
     return f"{qty_str} {unit}" if unit else qty_str
+
+
+def _format_number(value) -> str:
+    try:
+        return f"{float(value):g}"
+    except (TypeError, ValueError):
+        return str(value)
+
+
+# Unit names in each language's own script. The extraction LLM always returns
+# English units; unknown units are shown as given.
+_UNIT_NAMES = {
+    "kg": {"tamil": "கிலோ", "hindi": "किलो", "telugu": "కిలో", "kannada": "ಕಿಲೋ"},
+    "g": {"tamil": "கிராம்", "hindi": "ग्राम", "telugu": "గ్రాము", "kannada": "ಗ್ರಾಂ"},
+    "litre": {"tamil": "லிட்டர்", "hindi": "लीटर", "telugu": "లీటర్", "kannada": "ಲೀಟರ್"},
+    "ml": {"tamil": "மி.லி", "hindi": "मि.ली.", "telugu": "మి.లీ", "kannada": "ಮಿ.ಲೀ"},
+    "pkt": {"tamil": "பாக்கெட்", "hindi": "पैकेट", "telugu": "ప్యాకెట్", "kannada": "ಪ್ಯಾಕೆಟ್"},
+    "pcs": {"tamil": "பீஸ்", "hindi": "पीस", "telugu": "పీస్", "kannada": "ಪೀಸ್"},
+    "bag": {"tamil": "மூட்டை", "hindi": "बोरी", "telugu": "బస్తా", "kannada": "ಚೀಲ"},
+    "box": {"tamil": "பெட்டி", "hindi": "डिब्बा", "telugu": "బాక్స్", "kannada": "ಬಾಕ್ಸ್"},
+    "bottle": {"tamil": "பாட்டில்", "hindi": "बोतल", "telugu": "సీసా", "kannada": "ಬಾಟಲ್"},
+    "dozen": {"tamil": "டஜன்", "hindi": "दर्जन", "telugu": "డజను", "kannada": "ಡಜನ್"},
+}
+_UNIT_ALIASES = {
+    "kgs": "kg", "kilo": "kg", "kilos": "kg", "kilogram": "kg", "kilograms": "kg",
+    "gm": "g", "gms": "g", "gram": "g", "grams": "g",
+    "l": "litre", "ltr": "litre", "liter": "litre", "liters": "litre", "litres": "litre",
+    "packet": "pkt", "packets": "pkt", "pack": "pkt", "pkts": "pkt",
+    "pc": "pcs", "piece": "pcs", "pieces": "pcs",
+    "bags": "bag", "sack": "bag", "boxes": "box", "bottles": "bottle", "dozens": "dozen",
+}
+
+
+def _unit_name(unit: str | None, language: str) -> str | None:
+    if not unit:
+        return unit
+    key = unit.strip().lower()
+    key = _UNIT_ALIASES.get(key, key)
+    return _UNIT_NAMES.get(key, {}).get(language, unit)
 
 
 def inventory_status_emoji(status: str) -> str:
@@ -180,7 +220,9 @@ def format_udhaar_response(records: list[dict], language: str) -> str:
     return "\n".join(lines)
 
 
-def build_confirmation_text(*, event_type: str, extracted_data: dict, language: str) -> str:
+def build_confirmation_text(*, event_type: str, extracted_data: dict, language: str, stock_levels: dict | None = None) -> str:
+    """stock_levels ({item_id: {"estimated_qty", "qty_unit"}}) turns restock
+    lines into the resulting total: "- Rice: 5 + 20 = 25 kg"."""
     headers = {
         "tamil": "இதை சேமிக்க முன்னாடி உறுதி செய்யுங்க:",
         "hindi": "सेव करने से पहले पुष्टि करें:",
@@ -213,9 +255,22 @@ def build_confirmation_text(*, event_type: str, extracted_data: dict, language: 
     for item in items:
         item_id = item.get("canonical_id") or item.get("item_normalised") or item.get("name") or "Item"
         name = get_display_name(item_id, language)
-        qty = _format_qty(item.get("quantity", item.get("qty")), item.get("unit"))
+        quantity, unit = item.get("quantity", item.get("qty")), item.get("unit")
+        line = f"- {name}: {_format_qty(quantity, _unit_name(unit, language))}"
+        current = (stock_levels or {}).get(item_id) if event_type == "restock" else None
+        if current and current.get("estimated_qty") is not None and quantity is not None:
+            try:
+                arrived = float(quantity)
+            except (TypeError, ValueError):
+                arrived = None
+            if arrived is not None and arrived >= 0:
+                previous_unit = current.get("qty_unit")
+                total = restocked_qty(float(current["estimated_qty"]), previous_unit, arrived, unit)
+                if total != arrived:
+                    shown_unit = _unit_name(unit or previous_unit, language)
+                    sum_text = f"{_format_number(current['estimated_qty'])} + {_format_number(arrived)} = {_format_number(total)}"
+                    line = f"- {name}: {sum_text} {shown_unit}" if shown_unit else f"- {name}: {sum_text}"
         price = item.get("price")
-        line = f"- {name}: {qty}"
         if price not in (None, ""):
             line += f" விலையில் {price}" if language == "tamil" else f" at Rs {price}"
         lines.append(line)
@@ -283,7 +338,7 @@ def build_extraction_retry_reply(event_type: str, language: str) -> str:
     return replies.get(language, replies["english"])
 
 
-def build_compound_confirmation_text(*, events: list[dict], language: str) -> str:
+def build_compound_confirmation_text(*, events: list[dict], language: str, stock_levels: dict | None = None) -> str:
     headers = {
         "tamil": "இந்த பதிவுகளை சேமிக்க முன்னாடி உறுதி செய்யுங்க:",
         "hindi": "इन एंट्री को सेव करने से पहले पुष्टि करें:",
@@ -298,6 +353,7 @@ def build_compound_confirmation_text(*, events: list[dict], language: str) -> st
             event_type=event.get("event_type", "unknown"),
             extracted_data=event.get("extracted_data", {}),
             language=language,
+            stock_levels=stock_levels,
         )
         entry_label = {"tamil": "பதிவு", "hindi": "एंट्री", "telugu": "నమోదు", "kannada": "ನಮೂದು", "english": "Entry"}
         lines.append(f"{entry_label.get(language, 'Entry')} {i}:")

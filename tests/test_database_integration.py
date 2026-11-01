@@ -71,6 +71,15 @@ class DatabaseIntegrationTests(unittest.TestCase):
         self._restock(20)
         self.assertEqual(self._inventory()["rice"]["estimated_qty"], 25)
 
+    def test_restock_preview_matches_saved_total(self):
+        self._restock(5)
+        levels = db.query_stock_levels(STORE, ["rice", "sugar"])
+        self.assertEqual(set(levels), {"rice"})
+        preview = db.restocked_qty(levels["rice"]["estimated_qty"], levels["rice"]["qty_unit"], 20, "kg")
+        self._restock(20)
+        self.assertEqual(self._inventory()["rice"]["estimated_qty"], preview)
+        self.assertEqual(db.query_stock_levels("919000000002", ["rice"]), {})
+
     def test_restock_with_different_unit_replaces_estimate(self):
         self._restock(5, unit="kg")
         self._restock(2, unit="bag")

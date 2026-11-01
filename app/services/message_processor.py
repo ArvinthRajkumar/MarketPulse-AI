@@ -25,7 +25,7 @@ from app.services.formatters import (
     get_clarification_question,
 )
 from app.services.message_understanding import understand_message
-from app.storage.database import query_inventory, query_store_last_language, query_udhaar
+from app.storage.database import query_inventory, query_stock_levels, query_store_last_language, query_udhaar
 from app.storage.state_store import pending_confirmation_store, pending_store
 from app.utils.greetings import greeting_language
 from app.utils.input_utils import is_prompt_injection
@@ -180,12 +180,13 @@ def _stage(*, from_number: str, text: str, input_type: str, reply_language: str,
         "reply_language": reply_language,
         "events": events,
     })
+    stock_levels = _restock_stock_levels(from_number, events)
     if len(events) == 1:
         event_type, extracted_data = events[0]["event_type"], events[0]["extracted_data"]
-        confirmation_text = build_confirmation_text(event_type=event_type, extracted_data=extracted_data, language=reply_language)
+        confirmation_text = build_confirmation_text(event_type=event_type, extracted_data=extracted_data, language=reply_language, stock_levels=stock_levels)
     else:
         event_type, extracted_data = "compound", {}
-        confirmation_text = build_compound_confirmation_text(events=events, language=reply_language)
+        confirmation_text = build_compound_confirmation_text(events=events, language=reply_language, stock_levels=stock_levels)
     return _reply(
         from_number, text, input_type, reply_language, confirmation_text, event_type,
         extracted_data=extracted_data,
@@ -194,6 +195,23 @@ def _stage(*, from_number: str, text: str, input_type: str, reply_language: str,
         confirmation_footer=build_confirmation_footer(reply_language),
         confirmation_buttons=build_confirmation_buttons(reply_language),
     )
+
+
+def _restock_stock_levels(from_number: str, events: list[dict]) -> dict:
+    """Current stock for restocked items, so the confirmation can show the
+    resulting total. A lookup failure only loses the preview, never the entry."""
+    item_ids = [
+        item["canonical_id"]
+        for event in events if event["event_type"] == "restock"
+        for item in event["extracted_data"]["items"] if item.get("canonical_id")
+    ]
+    if not item_ids:
+        return {}
+    try:
+        return query_stock_levels(from_number, item_ids)
+    except Exception as exc:
+        logger.warning("Stock preview lookup failed for %s: %s", from_number, exc)
+        return {}
 
 
 def _pending_events(payload: dict) -> list[dict]:

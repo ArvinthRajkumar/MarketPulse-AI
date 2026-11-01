@@ -727,8 +727,7 @@ def _upsert_inventory_state(*, cur, store_id: str, event_id: str, event_type: st
         # turned "5 kg left, 20 kg came" into 20 kg. With an unknown previous
         # level or a different unit the arrival is the best estimate we have.
         if quantity is not None:
-            same_unit = not unit or not current or not current.get("qty_unit") or unit == current.get("qty_unit")
-            estimated_qty = previous_qty + quantity if previous_qty is not None and same_unit else quantity
+            estimated_qty = restocked_qty(previous_qty, current.get("qty_unit") if current else None, quantity, unit)
         status = _status_from_qty(estimated_qty, low_stock_threshold)
         last_restock_date = event_timestamp
         last_restock_qty = estimated_qty
@@ -808,6 +807,33 @@ def _upsert_inventory_state(*, cur, store_id: str, event_id: str, event_type: st
             event_timestamp,
         ),
     )
+
+
+def restocked_qty(previous_qty: float | None, previous_unit: str | None, quantity: float, unit: str | None) -> float:
+    """Stock after a restock. Shared by the projection and the confirmation
+    preview so "5 + 20 = 25 kg" always matches what gets saved."""
+    same_unit = not unit or not previous_unit or unit == previous_unit
+    return previous_qty + quantity if previous_qty is not None and same_unit else quantity
+
+
+def query_stock_levels(store_id: str, item_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """{item_id: {"estimated_qty", "qty_unit"}} for the given items in one query."""
+    if not item_ids:
+        return {}
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT item_normalised, estimated_qty, qty_unit
+                FROM inventory_state
+                WHERE store_id = %s AND item_normalised = ANY(%s)
+                """,
+                (store_id, list(item_ids)),
+            )
+            return {row["item_normalised"]: row for row in cur.fetchall()}
+    finally:
+        _release(conn)
 
 
 def _upsert_udhaar_state(*, cur, store_id: str, event_id: str, event_type: str, extracted_data: dict[str, Any], event_timestamp):

@@ -2493,6 +2493,110 @@ _KANNADA_DISPLAY: dict[str, str] = {
     "maggi": "ಮ್ಯಾಗಿ",
 }
 
+# Hindi (Devanagari) display names; ITEM_CATALOG display_hindi is romanized
+_HINDI_DISPLAY: dict[str, str] = {
+    "wheat_flour": "गेहूं का आटा",
+    "rice": "चावल",
+    "rice_flour": "चावल का आटा",
+    "rava": "सूजी",
+    "maida": "मैदा",
+    "ragi_flour": "रागी का आटा",
+    "poha": "पोहा",
+    "broken_wheat": "दलिया",
+    "toor_dal": "तूर दाल",
+    "moong_dal": "मूंग दाल",
+    "urad_dal": "उड़द दाल",
+    "chana_dal": "चना दाल",
+    "masoor_dal": "मसूर दाल",
+    "rajma": "राजमा",
+    "chickpea": "काबुली चना",
+    "sunflower_oil": "सूरजमुखी तेल",
+    "coconut_oil": "नारियल तेल",
+    "groundnut_oil": "मूंगफली तेल",
+    "mustard_oil": "सरसों तेल",
+    "sesame_oil": "तिल का तेल",
+    "sugar": "चीनी",
+    "jaggery": "गुड़",
+    "salt": "नमक",
+    "onion": "प्याज़",
+    "potato": "आलू",
+    "tomato": "टमाटर",
+    "apple": "सेब",
+    "milk": "दूध",
+    "curd": "दही",
+    "butter": "मक्खन",
+    "ghee": "घी",
+    "paneer": "पनीर",
+    "turmeric": "हल्दी",
+    "chili_powder": "मिर्च पाउडर",
+    "pepper": "काली मिर्च",
+    "cumin": "जीरा",
+    "coriander_powder": "धनिया पाउडर",
+    "garam_masala": "गरम मसाला",
+    "mustard_seeds": "राई",
+    "tea": "चाय",
+    "coffee": "कॉफ़ी",
+    "bath_soap": "नहाने का साबुन",
+    "detergent": "कपड़े धोने का पाउडर",
+    "shampoo": "शैम्पू",
+    "toothpaste": "टूथपेस्ट",
+    "biscuit": "बिस्कुट",
+    "chips": "चिप्स",
+    "maggi": "मैगी",
+}
+
+# Telugu script display names; ITEM_CATALOG has no Telugu script names
+_TELUGU_DISPLAY: dict[str, str] = {
+    "wheat_flour": "గోధుమ పిండి",
+    "rice": "బియ్యం",
+    "rice_flour": "బియ్యం పిండి",
+    "rava": "రవ్వ",
+    "maida": "మైదా",
+    "ragi_flour": "రాగి పిండి",
+    "poha": "అటుకులు",
+    "broken_wheat": "గోధుమ రవ్వ",
+    "toor_dal": "కంది పప్పు",
+    "moong_dal": "పెసర పప్పు",
+    "urad_dal": "మినప పప్పు",
+    "chana_dal": "శనగ పప్పు",
+    "masoor_dal": "మసూర్ పప్పు",
+    "rajma": "రాజ్మా",
+    "chickpea": "శనగలు",
+    "sunflower_oil": "సన్‌ఫ్లవర్ నూనె",
+    "coconut_oil": "కొబ్బరి నూనె",
+    "groundnut_oil": "వేరుశనగ నూనె",
+    "mustard_oil": "ఆవ నూనె",
+    "sesame_oil": "నువ్వుల నూనె",
+    "sugar": "చక్కెర",
+    "jaggery": "బెల్లం",
+    "salt": "ఉప్పు",
+    "onion": "ఉల్లిపాయ",
+    "potato": "బంగాళాదుంప",
+    "tomato": "టమాటా",
+    "apple": "ఆపిల్",
+    "milk": "పాలు",
+    "curd": "పెరుగు",
+    "butter": "వెన్న",
+    "ghee": "నెయ్యి",
+    "paneer": "పనీర్",
+    "turmeric": "పసుపు",
+    "chili_powder": "కారం పొడి",
+    "pepper": "మిరియాలు",
+    "cumin": "జీలకర్ర",
+    "coriander_powder": "ధనియాల పొడి",
+    "garam_masala": "గరం మసాలా",
+    "mustard_seeds": "ఆవాలు",
+    "tea": "టీ",
+    "coffee": "కాఫీ",
+    "bath_soap": "స్నానపు సబ్బు",
+    "detergent": "బట్టల సబ్బు పొడి",
+    "shampoo": "షాంపూ",
+    "toothpaste": "టూత్‌పేస్ట్",
+    "biscuit": "బిస్కెట్",
+    "chips": "చిప్స్",
+    "maggi": "మ్యాగీ",
+}
+
 # Threshold constants
 CONFIDENT_SCORE = 80
 CLARIFY_SCORE = 50
@@ -2669,6 +2773,9 @@ def get_display_name(item_id: str, lang: str = "tamil") -> str:
         return _KANNADA_DISPLAY.get(item_id) or (
             ITEM_CATALOG.get(item_id, {}).get("display_english", item_id)
         )
+    native = {"hindi": _HINDI_DISPLAY, "telugu": _TELUGU_DISPLAY}.get(lang, {}).get(item_id)
+    if native:
+        return native
     info = ITEM_CATALOG.get(item_id)
     if info:
         name = info.get(f"display_{lang}")
