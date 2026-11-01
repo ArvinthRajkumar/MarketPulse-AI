@@ -16,7 +16,12 @@ logger.setLevel(os.getenv("LOG_LEVEL", "INFO").upper())
 
 APP_TITLE = "MarketPulse AI"
 INDIA_TZ = ZoneInfo("Asia/Kolkata")
-GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+# llama-3.3-70b-versatile now returns 404 model_not_found on Groq, which made
+# every classify call fail and every business message get "did not understand".
+# qwen3.8-27b works with these prompts as-is (tests/eval/run_eval.py). The
+# gpt-oss models are reasoning models: with the 20-token classify cap they
+# return empty content, so they would need reasoning_effort/max_tokens changes.
+GROQ_MODEL = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
 MAX_INPUT_LENGTH = int(os.getenv("MAX_INPUT_LENGTH", "500"))
 MAX_OUTPUT_LENGTH = int(os.getenv("MAX_OUTPUT_LENGTH", "1000"))
 LOW_STOCK_THRESHOLD_QTY = float(os.getenv("LOW_STOCK_THRESHOLD_QTY", "5"))

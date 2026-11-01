@@ -53,7 +53,7 @@ MarketPulse AI/
 | Layer | Choice |
 |---|---|
 | WhatsApp API | Meta Cloud API (`graph.facebook.com/v22.0`) |
-| LLM | Groq - `llama-3.3-70b-versatile` (configurable via `GROQ_MODEL`) |
+| LLM | Groq - `qwen/qwen3.8-27b` (configurable via `GROQ_MODEL`; check accuracy with `python tests/eval/run_eval.py` before switching) |
 | Speech-to-text | Sarvam AI - `saarika:v2.5` (configurable via `SARVAM_MODEL`) |
 | Forecasting | Facebook Prophet (optional) → average-consumption fallback |
 | Backend | FastAPI (async) + Mangum for Lambda |

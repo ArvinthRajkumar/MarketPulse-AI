@@ -95,7 +95,7 @@ def entities_match(case: dict, staged: list[dict]) -> bool:
 
 
 def run(cases: list[dict], delay: float, verbose: bool) -> int:
-    from app.core.config import groq_client
+    from app.core.config import GROQ_MODEL, groq_client
     from app.services.message_processor import process_business_message
     from app.storage.state_store import pending_confirmation_store, pending_store
 
@@ -136,7 +136,7 @@ def run(cases: list[dict], delay: float, verbose: bool) -> int:
                     print(f"      text: {case['text']}")
                     print(f"      staged: {json.dumps([{'event_type': e.get('event_type'), 'extracted_data': e.get('extracted_data')} for e in staged], ensure_ascii=False)}")
 
-    print(f"\n{len(cases)} messages in {time.time() - started:.1f}s (model: {os.getenv('GROQ_MODEL', 'llama-3.3-70b-versatile')})\n")
+    print(f"\n{len(cases)} messages in {time.time() - started:.1f}s (model: {GROQ_MODEL})\n")
     print(f"{'intent':<18}{'n':>4}{'intent acc':>14}{'entity acc':>16}")
     totals = {"n": 0, "intent_ok": 0, "entity_n": 0, "entity_ok": 0}
     for intent in sorted(stats):
