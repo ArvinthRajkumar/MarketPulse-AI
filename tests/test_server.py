@@ -16,17 +16,20 @@ def test_client_context():
 
 
 class ServerTests(unittest.TestCase):
+    _LLM_OK = {"configured": ["m1"], "available": ["m1"], "unavailable": [], "error": None, "cached": True}
+
     def test_health_endpoint_returns_ok_when_db_reachable(self):
-        with test_client_context() as client, patch("app.server.ping_db", return_value=True):
+        with test_client_context() as client, patch("app.server.ping_db", return_value=True),              patch("app.server.llm.model_health", return_value=self._LLM_OK):
             response = client.get("/health")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"status": "ok", "db": True})
+        self.assertEqual(response.json(), {"status": "ok", "db": True, "llm": self._LLM_OK})
 
     def test_health_endpoint_returns_degraded_when_db_unreachable(self):
-        with test_client_context() as client, patch("app.server.ping_db", return_value=False):
+        with test_client_context() as client, patch("app.server.ping_db", return_value=False),              patch("app.server.llm.model_health", return_value=self._LLM_OK):
             response = client.get("/health")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"status": "degraded", "db": False})
+        self.assertEqual(response.json()["status"], "degraded")
+        self.assertFalse(response.json()["db"])
 
     def test_webhook_verification_succeeds_with_valid_token(self):
         with test_client_context() as client:

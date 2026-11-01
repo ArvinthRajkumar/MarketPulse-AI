@@ -172,3 +172,50 @@ def _all_failed(purpose: str):
         ",".join(GROQ_MODELS) or "(none configured)", ",".join(sorted(_unavailable_models)) or "-",
     )
     raise LLMUnavailableError(f"all models failed for {purpose}")
+
+
+# ── /health support ─────────────────────────────────────────────────────
+# Groq's model list is free (no tokens) and fast. Cached per container so a
+# /health ping costs nothing most of the time: 5 minutes after a successful
+# check, 1 minute after a failed one so recovery shows up sooner.
+_MODELS_URL = "https://api.groq.com/openai/v1/models"
+_HEALTH_TTL_SECONDS = 300
+_HEALTH_ERROR_TTL_SECONDS = 60
+_health_cache: dict = {}
+
+
+def model_health(api_key: str | None, *, now: float | None = None) -> dict:
+    """{"configured", "available", "unavailable", "error", "cached"} for GROQ_MODELS."""
+    now = time.monotonic() if now is None else now
+    if _health_cache and now < _health_cache["expires"]:
+        return {**_health_cache["result"], "cached": True}
+
+    error = None
+    listed: set[str] = set()
+    if not api_key:
+        error = "GROQ_API_KEY not set"
+    else:
+        try:
+            import httpx
+
+            resp = httpx.get(_MODELS_URL, headers={"Authorization": f"Bearer {api_key}"}, timeout=3)
+            resp.raise_for_status()
+            listed = {m.get("id") for m in resp.json().get("data", []) if m.get("active", True)}
+        except Exception as exc:  # noqa: BLE001 - reported, never raised from /health
+            error = f"model list failed: {type(exc).__name__}"
+    available = [m for m in GROQ_MODELS if m in listed and m not in _unavailable_models]
+    result = {
+        "configured": list(GROQ_MODELS),
+        "available": available,
+        "unavailable": [m for m in GROQ_MODELS if m not in available],
+        "error": error,
+    }
+    if not available:
+        logger.critical("%s health check: no configured model available configured=%s error=%s", MODEL_UNAVAILABLE_TOKEN, ",".join(GROQ_MODELS) or "(none)", error)
+    _health_cache.clear()
+    _health_cache.update(result=result, expires=now + (_HEALTH_TTL_SECONDS if not error else _HEALTH_ERROR_TTL_SECONDS))
+    return {**result, "cached": False}
+
+
+def reset_health_cache() -> None:
+    _health_cache.clear()

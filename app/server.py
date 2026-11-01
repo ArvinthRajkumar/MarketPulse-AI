@@ -1,5 +1,6 @@
 import asyncio
 import hmac
+import os
 import json
 import uuid
 from contextlib import asynccontextmanager
@@ -21,6 +22,7 @@ from app.services.alert_service import (
     send_working_capital_offer,
 )
 from app.services.audio_utils import AUDIO_FALLBACK, download_audio_from_url, download_whatsapp_audio, transcribe_audio_sarvam
+from app.services import llm
 from app.services.formatters import build_unknown_reply
 from app.services.voice_jobs import enqueue_voice_note
 from app.services.message_processor import BUTTON_CONFIRM_ID, BUTTON_EDIT_ID, cancel_pending_event, confirm_pending_event, process_business_message
@@ -387,7 +389,17 @@ async def trigger_inventory_fragment_report(request: Request):
 
 @app.get("/health")
 def health():
+    """503 when no configured LLM model is available: the bot cannot understand
+    any business message then, so the deploy smoke test and uptime checks must
+    see it. A DB outage stays 200 "degraded", as before. The LLM part is
+    cached (see llm.model_health), so most pings make no external call."""
     db_ok = ping_db()
-    if db_ok:
-        return {"status": "ok", "db": True}
-    return JSONResponse(status_code=200, content={"status": "degraded", "db": False})
+    llm_health = llm.model_health(os.getenv("GROQ_API_KEY"))
+    body = {
+        "status": "ok" if db_ok and llm_health["available"] else "degraded",
+        "db": db_ok,
+        "llm": {k: llm_health[k] for k in ("configured", "available", "unavailable", "error", "cached")},
+    }
+    if not llm_health["available"]:
+        return JSONResponse(status_code=503, content={**body, "status": "unavailable"})
+    return body
