@@ -178,6 +178,7 @@ PR runs and superseded branch runs cancel themselves via `concurrency`. Main-bra
 | `AWS_SECRET_ACCESS_KEY` | IAM secret |
 | `AWS_REGION` | `ap-south-1` |
 | `GROQ_API_KEY` | Groq API key |
+| `GROQ_MODELS` | Ordered, comma-separated Groq model fallback chain (secret or repo variable), e.g. `qwen/qwen3.8-27b,openai/gpt-oss-120b`. The deploy fails if neither this, `GROQ_MODEL`, nor the function's current env yields a model |
 | `WHATSAPP_TOKEN` | Meta WhatsApp Cloud API bearer token |
 | `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp Business phone number ID |
 | `WHATSAPP_APP_SECRET` | Meta App Secret - **required**; missing value causes all webhooks to be rejected |

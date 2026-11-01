@@ -157,6 +157,34 @@ jobs:
           (cd build && zip -r ../deploy.zip . -x '__pycache__/*' '*.pyc' -q)
           echo "App package: $(du -h deploy.zip | cut -f1)"
 
+      # Fail before touching the function if no Groq model is configured: an
+      # empty or retired model list is how production went silent. Source, in
+      # order: GitHub secret/variable GROQ_MODELS, then GROQ_MODEL, then what is
+      # already set on the Lambda. The resolved list is printed and written to
+      # the function in the next step.
+      - name: Resolve GROQ_MODELS
+        if: env.SKIP_DEPLOY != 'true'
+        env:
+          GROQ_MODELS_INPUT: ${{ secrets.GROQ_MODELS || vars.GROQ_MODELS }}
+          GROQ_MODEL_INPUT: ${{ secrets.GROQ_MODEL || vars.GROQ_MODEL }}
+        run: |
+          set -euo pipefail
+          RAW="${GROQ_MODELS_INPUT:-${GROQ_MODEL_INPUT:-}}"
+          SOURCE="GitHub secrets/variables"
+          if [ -z "$RAW" ]; then
+            RAW=$(aws lambda get-function-configuration --function-name marketpulse-ai \
+              --query 'Environment.Variables' --output json \
+              | jq -r '(. // {}) | .GROQ_MODELS // .GROQ_MODEL // ""')
+            SOURCE="existing Lambda environment"
+          fi
+          MODELS=$(printf '%s' "$RAW" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' | paste -sd, - || true)
+          if [ -z "$MODELS" ]; then
+            echo "::error::GROQ_MODELS resolves to nothing. Set the GROQ_MODELS secret or variable (comma separated, e.g. qwen/qwen3.8-27b,openai/gpt-oss-120b)."
+            exit 1
+          fi
+          echo "Resolved GROQ_MODELS from $SOURCE: $MODELS"
+          echo "GROQ_MODELS_RESOLVED=$MODELS" >> "$GITHUB_ENV"
+
       - name: Deploy to Lambda
         if: env.SKIP_DEPLOY != 'true'
         env:
@@ -203,6 +231,7 @@ jobs:
             --arg RESTOCK_LOAN_AMOUNT "$RESTOCK_LOAN_AMOUNT" \
             --arg WORKING_CAPITAL_LOAN_AMOUNT "$WORKING_CAPITAL_LOAN_AMOUNT" \
             --arg LOAN_WAITLIST_URL "$LOAN_WAITLIST_URL" \
+            --arg GROQ_MODELS "$GROQ_MODELS_RESOLVED" \
             '{
               GROQ_API_KEY: $GROQ_API_KEY,
               WHATSAPP_TOKEN: $WHATSAPP_TOKEN,
@@ -215,13 +244,15 @@ jobs:
               ALERTS_API_KEY: $ALERTS_API_KEY,
               RESTOCK_LOAN_AMOUNT: $RESTOCK_LOAN_AMOUNT,
               WORKING_CAPITAL_LOAN_AMOUNT: $WORKING_CAPITAL_LOAN_AMOUNT,
-              LOAN_WAITLIST_URL: $LOAN_WAITLIST_URL
+              LOAN_WAITLIST_URL: $LOAN_WAITLIST_URL,
+              GROQ_MODELS: $GROQ_MODELS
             }')
           ENV_JSON=$(jq -n \
             --argjson existing "$EXISTING_ENV" \
             --argjson new "$NEW_ENV" \
             '{Variables: (($existing // {}) * ($new | with_entries(select(.value != ""))))}')
           echo "Lambda env keys after merge: $(echo "$ENV_JSON" | jq -c '.Variables | keys')"
+          echo "GROQ_MODELS on the function: $(echo "$ENV_JSON" | jq -r '.Variables.GROQ_MODELS')"
 
           aws lambda update-function-configuration \
             --function-name marketpulse-ai \
@@ -266,6 +297,7 @@ jobs:
           if [ "$STATUS" != "200" ]; then
             echo "::error::/health returned $STATUS"; exit 1
           fi
+          echo "LLM models: $(jq -c '.body | fromjson | .llm' response.json)"
           if [ "$(jq -r '.body | fromjson | .db' response.json)" != "true" ]; then
             echo "::warning::/health reports the database as unreachable"
           fi
