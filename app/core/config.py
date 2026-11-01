@@ -16,12 +16,18 @@ logger.setLevel(os.getenv("LOG_LEVEL", "INFO").upper())
 
 APP_TITLE = "MarketPulse AI"
 INDIA_TZ = ZoneInfo("Asia/Kolkata")
-# llama-3.3-70b-versatile now returns 404 model_not_found on Groq, which made
-# every classify call fail and every business message get "did not understand".
-# qwen3.8-27b works with these prompts as-is (tests/eval/run_eval.py). The
-# gpt-oss models are reasoning models: with the 20-token classify cap they
-# return empty content, so they would need reasoning_effort/max_tokens changes.
-GROQ_MODEL = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
+# Ordered model fallback chain (see app/services/llm.py). GROQ_MODELS is a
+# comma-separated list; the older single GROQ_MODEL is still accepted. Groq
+# retired llama-3.3-70b-versatile (404 model_not_found) and production went
+# silent, so a single hardcoded model is no longer enough. gpt-oss-120b is a
+# reasoning model and gets its own token/effort settings in llm.py.
+DEFAULT_GROQ_MODELS = "qwen/qwen3.8-27b,openai/gpt-oss-120b"
+GROQ_MODELS = [
+    m.strip()
+    for m in (os.getenv("GROQ_MODELS") or os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODELS).split(",")
+    if m.strip()
+]
+GROQ_MODEL = GROQ_MODELS[0] if GROQ_MODELS else ""  # backward compatibility
 MAX_INPUT_LENGTH = int(os.getenv("MAX_INPUT_LENGTH", "500"))
 MAX_OUTPUT_LENGTH = int(os.getenv("MAX_OUTPUT_LENGTH", "1000"))
 LOW_STOCK_THRESHOLD_QTY = float(os.getenv("LOW_STOCK_THRESHOLD_QTY", "5"))
@@ -61,10 +67,12 @@ REORDER_RESTOCK_DAYS = int(os.getenv("REORDER_RESTOCK_DAYS", "30"))
 PENDING_STATE_TTL_HOURS = int(os.getenv("PENDING_STATE_TTL_HOURS", "24"))
 
 _groq_api_key = os.getenv("GROQ_API_KEY")
-# The Groq SDK defaults (60 s timeout, 2 retries) allow minutes per call, far
-# past the API Gateway 29 s limit. Worst case here: 2 calls x 2 attempts x 6 s.
+# Per-attempt timeout. Retries are done by app/services/llm.py (not the SDK)
+# so that every attempt across every model in one message shares
+# LLM_BUDGET_SECONDS, which keeps a text message inside API Gateway's 29 s.
 GROQ_TIMEOUT_SECONDS = float(os.getenv("GROQ_TIMEOUT_SECONDS", "6"))
-groq_client = Groq(api_key=_groq_api_key, timeout=GROQ_TIMEOUT_SECONDS, max_retries=1) if _groq_api_key else None
+LLM_BUDGET_SECONDS = float(os.getenv("LLM_BUDGET_SECONDS", "18"))
+groq_client = Groq(api_key=_groq_api_key, timeout=GROQ_TIMEOUT_SECONDS, max_retries=0) if _groq_api_key else None
 
 
 def validate_runtime_config() -> None:

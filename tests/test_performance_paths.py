@@ -53,7 +53,7 @@ class LlmCallBudgetTests(unittest.TestCase):
         if groq_client is None:
             self.skipTest("GROQ_API_KEY not set")
         self.assertLessEqual(groq_client.timeout, 10)
-        self.assertLessEqual(groq_client.max_retries, 1)
+        self.assertEqual(groq_client.max_retries, 0)  # retries live in app/services/llm.py
 
 
 class AudioDownloadCapTests(unittest.IsolatedAsyncioTestCase):
