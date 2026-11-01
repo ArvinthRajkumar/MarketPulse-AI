@@ -163,7 +163,7 @@ WhatsApp → API Gateway → Lambda (marketpulse-ai, ap-south-1)
 3. **`deploy` job** (push/dispatch only, after `test` and `security`) -
    - Resolves the deps Lambda Layer by `sha256(requirements.txt)`. Hits cache or publishes a new layer version.
    - Builds an app-only zip (`lambda_handler.py` + `app/`).
-   - Updates function code + environment + layer ARN.
+   - Updates function code + layer ARN, and merges GitHub secrets into the existing Lambda environment (variables set by hand on the function are kept; empty secrets never overwrite a set value).
    - Verifies deployment by sending an API Gateway `GET /health` event; fails the job unless the app returns 200.
 
 PR runs and superseded branch runs cancel themselves via `concurrency`. Main-branch deploys never cancel.

@@ -181,9 +181,16 @@ jobs:
           echo "Waiting for update to complete..."
           aws lambda wait function-updated --function-name marketpulse-ai
 
-          # Build the environment JSON safely via jq so values with special
-          # characters (spaces, quotes, commas) don't corrupt the payload.
-          ENV_JSON=$(jq -n \
+          # Merge into the function's existing environment instead of replacing
+          # it: variables set by hand on the Lambda (ENABLE_TEST_ENDPOINT,
+          # LOAN_FEATURE_ENABLED, LOG_LEVEL, GROQ_MODEL...) used to be wiped on
+          # every deploy. Secrets that are empty in GitHub are skipped so they
+          # never blank a value that is set on the function. jq builds the JSON
+          # so values with quotes, spaces or commas stay intact.
+          EXISTING_ENV=$(aws lambda get-function-configuration \
+            --function-name marketpulse-ai \
+            --query 'Environment.Variables' --output json)
+          NEW_ENV=$(jq -n \
             --arg GROQ_API_KEY "$GROQ_API_KEY" \
             --arg WHATSAPP_TOKEN "$WHATSAPP_TOKEN" \
             --arg WHATSAPP_PHONE_NUMBER_ID "$WHATSAPP_PHONE_NUMBER_ID" \
@@ -196,7 +203,7 @@ jobs:
             --arg RESTOCK_LOAN_AMOUNT "$RESTOCK_LOAN_AMOUNT" \
             --arg WORKING_CAPITAL_LOAN_AMOUNT "$WORKING_CAPITAL_LOAN_AMOUNT" \
             --arg LOAN_WAITLIST_URL "$LOAN_WAITLIST_URL" \
-            '{Variables: {
+            '{
               GROQ_API_KEY: $GROQ_API_KEY,
               WHATSAPP_TOKEN: $WHATSAPP_TOKEN,
               WHATSAPP_PHONE_NUMBER_ID: $WHATSAPP_PHONE_NUMBER_ID,
@@ -209,7 +216,12 @@ jobs:
               RESTOCK_LOAN_AMOUNT: $RESTOCK_LOAN_AMOUNT,
               WORKING_CAPITAL_LOAN_AMOUNT: $WORKING_CAPITAL_LOAN_AMOUNT,
               LOAN_WAITLIST_URL: $LOAN_WAITLIST_URL
-            }}')
+            }')
+          ENV_JSON=$(jq -n \
+            --argjson existing "$EXISTING_ENV" \
+            --argjson new "$NEW_ENV" \
+            '{Variables: (($existing // {}) * ($new | with_entries(select(.value != ""))))}')
+          echo "Lambda env keys after merge: $(echo "$ENV_JSON" | jq -c '.Variables | keys')"
 
           aws lambda update-function-configuration \
             --function-name marketpulse-ai \
