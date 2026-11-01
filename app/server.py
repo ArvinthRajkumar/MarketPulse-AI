@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 
-from app.core.config import ALERTS_API_KEY, APP_TITLE, ENABLE_TEST_ENDPOINT, STALE_MESSAGE_MAX_AGE_SECONDS, TEST_ALLOWED_NUMBERS, TEST_API_KEY, VERIFY_TOKEN, logger
+from app.core.config import ALERTS_API_KEY, APP_TITLE, ENABLE_TEST_ENDPOINT, LOAN_FEATURE_ENABLED, STALE_MESSAGE_MAX_AGE_SECONDS, TEST_ALLOWED_NUMBERS, TEST_API_KEY, VERIFY_TOKEN, logger
 from app.middleware.rate_limiter import is_rate_limited
 from app.services.alert_service import (
     LOAN_BUTTON_GET_PREFIX,
@@ -153,8 +153,8 @@ async def _process_message(message: dict) -> dict:
         else:
             reply = result.get("clarification_question") if result.get("needs_clarification") else result.get("ai_reply")
             await _send_best_effort(from_number, sanitize_output(reply))
-            # After restock, only send the working capital offer (not per-item low-stock
-            # alerts) to avoid bombarding the user with multiple loan messages.
+            # With loans enabled, a restock gets the working capital offer instead of
+            # per-item low-stock alerts, so the owner is not sent several loan messages.
             if result.get("trigger_working_capital_offer"):
                 await send_working_capital_offer(from_number, result.get("language"))
             elif result.get("trigger_low_stock_scan"):
@@ -182,9 +182,10 @@ async def _handle_interactive(message: dict, from_number: str, request_id: str) 
         return confirm_pending_event(from_number)
     if button_id == BUTTON_EDIT_ID:
         return cancel_pending_event(from_number)
-    if button_id and (button_id.startswith(LOAN_BUTTON_GET_PREFIX) or button_id.startswith(LOAN_BUTTON_LATER_PREFIX)):
+    # Loan buttons (including taps on old messages) only work while the feature is on.
+    if LOAN_FEATURE_ENABLED and button_id and (button_id.startswith(LOAN_BUTTON_GET_PREFIX) or button_id.startswith(LOAN_BUTTON_LATER_PREFIX)):
         return await handle_loan_offer_button(from_number, button_id)
-    if button_id in {WORKING_CAPITAL_CHECK_ID, WORKING_CAPITAL_NOT_NOW_ID}:
+    if LOAN_FEATURE_ENABLED and button_id in {WORKING_CAPITAL_CHECK_ID, WORKING_CAPITAL_NOT_NOW_ID}:
         return await handle_working_capital_button(from_number, button_id)
     language = _store_language(from_number)
     return {"ai_reply": build_unknown_reply(language), "language": language}

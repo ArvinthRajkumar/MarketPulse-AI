@@ -59,10 +59,20 @@ class FormatterTests(unittest.TestCase):
         self.assertEqual(build_confirmation_buttons("kannada")[0]["title"], "ಖಚಿತ")
         self.assertEqual(build_confirmation_buttons("kannada")[1]["title"], "ತಿದ್ದು")
 
-    def test_low_stock_alert_builders_include_loan_cta(self):
-        text = build_low_stock_alert_text(item_name="Rice", qty=5, unit="kg", language="english", estimated_days_remaining=1)
+    def test_low_stock_alert_has_no_loan_text_by_default(self):
+        for language in ("tamil", "hindi", "telugu", "kannada", "english"):
+            with self.subTest(language=language):
+                text = build_low_stock_alert_text(item_name="Rice", qty=5, unit="kg", language=language, estimated_days_remaining=1)
+                self.assertNotIn("Rs", text)
+                self.assertNotIn("loan", text.lower())
+        # Hindi and Telugu used to be romanized ("Bhai, ... low stock mein hai").
+        self.assertTrue(build_low_stock_alert_text(item_name="x", qty=1, unit=None, language="hindi").startswith("भाई"))
+        self.assertTrue(build_low_stock_alert_text(item_name="x", qty=1, unit=None, language="telugu").startswith("అన్నా"))
+
+    def test_low_stock_alert_builders_include_loan_cta_when_enabled(self):
+        text = build_low_stock_alert_text(item_name="Rice", qty=5, unit="kg", language="english", estimated_days_remaining=1, with_loan_offer=True)
         self.assertIn("running low on Rice", text)
-        self.assertIn("Rs 10,000 instant loan", text)
+        self.assertIn("Rs 10,000 restock loan", text)
         buttons = build_low_stock_alert_buttons("english", "rice")
         self.assertEqual(buttons[0]["id"], "loan_offer:get:rice")
         self.assertEqual(buttons[1]["title"], "Later")

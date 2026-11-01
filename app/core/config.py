@@ -24,7 +24,12 @@ LOW_STOCK_ALERT_DAYS = int(os.getenv("LOW_STOCK_ALERT_DAYS", "1"))
 LOW_STOCK_ALERT_COOLDOWN_HOURS = int(os.getenv("LOW_STOCK_ALERT_COOLDOWN_HOURS", "24"))
 RESTOCK_LOAN_AMOUNT = int(os.getenv("RESTOCK_LOAN_AMOUNT", "10000"))
 WORKING_CAPITAL_LOAN_AMOUNT = int(os.getenv("WORKING_CAPITAL_LOAN_AMOUNT", "50000"))
-LOAN_WAITLIST_URL = os.getenv("LOAN_WAITLIST_URL") or "https://marketpulse.example.com/consent-waitlist"
+# Loan prompts (low-stock loan button, post-restock working capital offer,
+# waitlist reply) are a Phase 1 demo with no real lending behind them. Off
+# unless explicitly enabled; when on, LOAN_WAITLIST_URL must be set (there is
+# no placeholder fallback any more).
+LOAN_FEATURE_ENABLED = os.getenv("LOAN_FEATURE_ENABLED", "").strip().lower() in {"1", "true", "yes"}
+LOAN_WAITLIST_URL = os.getenv("LOAN_WAITLIST_URL", "").strip()
 
 WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN")
 PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID")
@@ -72,6 +77,8 @@ def validate_runtime_config() -> None:
         "VERIFY_TOKEN",
     ]
     missing = [v for v in _REQUIRED if not os.getenv(v)]
+    if LOAN_FEATURE_ENABLED and not LOAN_WAITLIST_URL:
+        missing.append("LOAN_WAITLIST_URL (required when LOAN_FEATURE_ENABLED)")
     if missing:
         raise RuntimeError(
             "Missing required environment variables: "

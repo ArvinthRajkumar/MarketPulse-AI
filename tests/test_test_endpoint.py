@@ -73,5 +73,24 @@ class TestEndpointConfigParsingTests(unittest.TestCase):
         importlib.reload(config)
 
 
+class LoanConfigTests(unittest.TestCase):
+    def test_loan_feature_requires_waitlist_url(self):
+        from app.core import config
+        required = {k: "x" for k in ("DATABASE_URL", "GROQ_API_KEY", "WHATSAPP_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_APP_SECRET", "VERIFY_TOKEN")}
+        with patch.object(config, "LOAN_FEATURE_ENABLED", True), patch.object(config, "LOAN_WAITLIST_URL", ""), patch.dict("os.environ", required):
+            with self.assertRaisesRegex(RuntimeError, "LOAN_WAITLIST_URL"):
+                config.validate_runtime_config()
+
+    def test_loan_feature_off_by_default(self):
+        import importlib
+
+        from app.core import config
+        with patch.dict("os.environ", {"LOAN_FEATURE_ENABLED": "", "LOAN_WAITLIST_URL": ""}):
+            reloaded = importlib.reload(config)
+            self.assertFalse(reloaded.LOAN_FEATURE_ENABLED)
+            self.assertEqual(reloaded.LOAN_WAITLIST_URL, "")
+        importlib.reload(config)
+
+
 if __name__ == "__main__":
     unittest.main()

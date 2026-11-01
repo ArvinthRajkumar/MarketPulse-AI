@@ -361,7 +361,7 @@ class PendingEventEdgeCaseTests(unittest.TestCase):
         self.assertEqual(mock_save.call_count, 2)
         self.assertNotIn("u2", pending_confirmation_store.data)
         self.assertTrue(result["trigger_low_stock_scan"])
-        self.assertTrue(result["trigger_working_capital_offer"])  # restock in compound
+        self.assertFalse(result["trigger_working_capital_offer"])  # loan feature off by default
 
     @patch("app.storage.state_store.save_event")
     def test_confirm_compound_sale_only_triggers_low_stock_not_working_capital(self, mock_save):

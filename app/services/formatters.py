@@ -364,7 +364,7 @@ def build_missing_confirmation_reply(language: str) -> str:
     return replies.get(language, replies["english"])
 
 
-def build_low_stock_alert_text(*, item_name: str, qty, unit: str | None, language: str, estimated_days_remaining: int | None = None) -> str:
+def build_low_stock_alert_text(*, item_name: str, qty, unit: str | None, language: str, estimated_days_remaining: int | None = None, with_loan_offer: bool = False) -> str:
     qty_text = _format_qty(qty, unit)
     _days_hints = {
         "tamil": f" இன்னும் சுமார் {estimated_days_remaining} நாளுக்கு போதும்." if estimated_days_remaining is not None else "",
@@ -375,13 +375,23 @@ def build_low_stock_alert_text(*, item_name: str, qty, unit: str | None, languag
     }
     days_hint = _days_hints.get(language, _days_hints["english"])
     replies = {
-        "tamil": f"அண்ணா, {item_name} ஸ்டாக் குறைவாக இருக்கு. மீதமுள்ள அளவு: {qty_text}.{days_hint} கீழே அழுத்தி ரீஸ்டாக்குக்கு Rs {RESTOCK_LOAN_AMOUNT:,} உடனடி கடன் பார்க்கலாம்.",
-        "hindi": f"Bhai, {item_name} low stock mein hai. Bacha hua stock {qty_text}.{days_hint} Tap karke restock ke liye Rs {RESTOCK_LOAN_AMOUNT:,} instant loan dekh lo.",
-        "telugu": f"Anna, {item_name} low stock lo undi. Migilina stock {qty_text}.{days_hint} Tap chesi restock kosam Rs {RESTOCK_LOAN_AMOUNT:,} instant loan chudandi.",
-        "kannada": f"ಅಣ್ಣ, {item_name} ಕಡಿಮೆ ಸ್ಟಾಕ್ ಇದೆ. ಉಳಿದ ಸ್ಟಾಕ್: {qty_text}.{days_hint} ರೀಸ್ಟಾಕ್‌ಗಾಗಿ Rs {RESTOCK_LOAN_AMOUNT:,} ತಕ್ಷಣ ಸಾಲ ನೋಡಿ.",
-        "english": f"You are running low on {item_name}. Remaining stock: {qty_text}.{days_hint} Tap below to get a Rs {RESTOCK_LOAN_AMOUNT:,} instant loan to restock.",
+        "tamil": f"அண்ணா, {item_name} ஸ்டாக் குறைவாக இருக்கு. மீதமுள்ள அளவு: {qty_text}.{days_hint}",
+        "hindi": f"भाई, {item_name} का स्टॉक कम है। बचा हुआ स्टॉक: {qty_text}।{days_hint}",
+        "telugu": f"అన్నా, {item_name} స్టాక్ తక్కువగా ఉంది. మిగిలిన స్టాక్: {qty_text}.{days_hint}",
+        "kannada": f"ಅಣ್ಣ, {item_name} ಕಡಿಮೆ ಸ್ಟಾಕ್ ಇದೆ. ಉಳಿದ ಸ್ಟಾಕ್: {qty_text}.{days_hint}",
+        "english": f"You are running low on {item_name}. Remaining stock: {qty_text}.{days_hint}",
     }
-    return replies.get(language, replies["english"])
+    text = replies.get(language, replies["english"])
+    if not with_loan_offer:
+        return text
+    loan_offers = {
+        "tamil": f" கீழே அழுத்தி ரீஸ்டாக்குக்கு Rs {RESTOCK_LOAN_AMOUNT:,} கடன் விவரம் பார்க்கலாம்.",
+        "hindi": f" नीचे दबाकर रीस्टॉक के लिए Rs {RESTOCK_LOAN_AMOUNT:,} लोन की जानकारी देखें।",
+        "telugu": f" కింద నొక్కి రీస్టాక్ కోసం Rs {RESTOCK_LOAN_AMOUNT:,} లోన్ వివరాలు చూడండి.",
+        "kannada": f" ರೀಸ್ಟಾಕ್‌ಗಾಗಿ Rs {RESTOCK_LOAN_AMOUNT:,} ಸಾಲದ ವಿವರ ನೋಡಿ.",
+        "english": f" Tap below to see a Rs {RESTOCK_LOAN_AMOUNT:,} restock loan option.",
+    }
+    return text + loan_offers.get(language, loan_offers["english"])
 
 
 def build_low_stock_alert_footer(language: str) -> str:

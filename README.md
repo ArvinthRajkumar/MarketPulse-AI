@@ -188,7 +188,9 @@ PR runs and superseded branch runs cancel themselves via `concurrency`. Main-bra
 | `ALERTS_API_KEY` | API key for `/internal/low-stock-alerts` |
 | `RESTOCK_LOAN_AMOUNT` | Optional, defaults to `10000` |
 | `WORKING_CAPITAL_LOAN_AMOUNT` | Optional, defaults to `50000` |
-| `LOAN_WAITLIST_URL` | Optional, falls back to placeholder if unset/empty |
+| `LOAN_WAITLIST_URL` | Required only when `LOAN_FEATURE_ENABLED=true` (cold start fails without it); no placeholder fallback |
+
+Loan prompts (low-stock loan button, post-restock working capital offer, waitlist reply) are off unless the Lambda env var `LOAN_FEATURE_ENABLED=true` is set. With it off, low-stock alerts are plain text and old loan buttons get the generic reply.
 
 ### Lambda runtime notes
 

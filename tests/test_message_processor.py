@@ -166,8 +166,12 @@ class MessageProcessorTests(unittest.TestCase):
         self.assertIn("சேமி", result["ai_reply"])
         self.assertTrue(result["trigger_low_stock_scan"])
         self.assertEqual(result["trigger_low_stock_scan_store_id"], "user-4")
-        self.assertTrue(result["trigger_working_capital_offer"])
-        self.assertEqual(result["trigger_working_capital_offer_store_id"], "user-4")
+        # Loan feature is off by default, so a restock never triggers the offer.
+        self.assertFalse(result["trigger_working_capital_offer"])
+        with patch("app.services.message_processor.LOAN_FEATURE_ENABLED", True):
+            pending_confirmation_store.data["user-4"] = {"reply_language": "tamil", "input_language": "english", "raw_content": "x", "input_type": "text",
+                                                         "event_type": "restock", "extracted_data": {"items": [{"canonical_id": "rice", "quantity": 1}]}}
+            self.assertTrue(confirm_pending_event("user-4")["trigger_working_capital_offer"])
 
     def test_pending_clarification_resolution_stages_confirmation(self):
         pending_store.data["user-2"] = {

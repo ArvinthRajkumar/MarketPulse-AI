@@ -1,7 +1,7 @@
 ﻿from __future__ import annotations
 
 from app.catalog.item_normalizer import get_display_name
-from app.core.config import logger
+from app.core.config import LOAN_FEATURE_ENABLED, logger
 from app.services.formatters import (
     build_loan_offer_button_reply,
     build_low_stock_alert_buttons,
@@ -13,7 +13,7 @@ from app.services.formatters import (
     build_working_capital_offer_text,
     build_working_capital_waitlist_reply,
 )
-from app.services.whatsapp_utils import send_whatsapp_buttons
+from app.services.whatsapp_utils import send_whatsapp_buttons, send_whatsapp_message
 from app.storage.database import (
     log_loan_consent_click,
     mark_low_stock_alert_sent,
@@ -43,11 +43,14 @@ async def send_low_stock_alerts(store_id: str | None = None) -> dict[str, object
             unit=candidate.get("qty_unit"),
             language=language,
             estimated_days_remaining=candidate.get("estimated_days_remaining"),
+            with_loan_offer=LOAN_FEATURE_ENABLED,
         )
-        buttons = build_low_stock_alert_buttons(language, item_id)
-        footer = build_low_stock_alert_footer(language)
         try:
-            await send_whatsapp_buttons(candidate_store_id, text, buttons, footer_text=footer)
+            if LOAN_FEATURE_ENABLED:
+                buttons = build_low_stock_alert_buttons(language, item_id)
+                await send_whatsapp_buttons(candidate_store_id, text, buttons, footer_text=build_low_stock_alert_footer(language))
+            else:
+                await send_whatsapp_message(candidate_store_id, text)
             mark_low_stock_alert_sent(candidate_store_id, item_id, candidate.get("estimated_qty"))
             sent_alerts.append({"store_id": candidate_store_id, "item_normalised": item_id})
         except Exception as exc:
@@ -56,6 +59,8 @@ async def send_low_stock_alerts(store_id: str | None = None) -> dict[str, object
 
 
 async def send_working_capital_offer(store_id: str, language: str | None = None) -> dict[str, object]:
+    if not LOAN_FEATURE_ENABLED:
+        return {"store_id": store_id, "sent": False}
     language = language or query_store_last_language(store_id) or "english"
     text = build_working_capital_offer_text(language)
     buttons = build_working_capital_offer_buttons(language)

@@ -4,7 +4,7 @@ import json
 import re
 
 from app.catalog.item_normalizer import get_brand_owner, get_category, get_display_name, normalize_item, resolve_clarification
-from app.core.config import GROQ_MODEL, groq_client, logger
+from app.core.config import GROQ_MODEL, LOAN_FEATURE_ENABLED, groq_client, logger
 from app.core.prompts import CLASSIFY_SYSTEM_PROMPT, COMPOUND_EXTRACT_PROMPT, EXTRACT_PROMPT
 from app.services.forecast_service import get_reorder_suggestions
 from app.services.formatters import (
@@ -239,7 +239,7 @@ def confirm_pending_event(from_number: str) -> dict:
         "extracted_data": events[0]["extracted_data"] if len(events) == 1 else {},
         "trigger_low_stock_scan": bool(saved_types & INVENTORY_MUTATING_EVENT_TYPES),
         "trigger_low_stock_scan_store_id": from_number,
-        "trigger_working_capital_offer": "restock" in saved_types,
+        "trigger_working_capital_offer": LOAN_FEATURE_ENABLED and "restock" in saved_types,
         "trigger_working_capital_offer_store_id": from_number,
     }
 
